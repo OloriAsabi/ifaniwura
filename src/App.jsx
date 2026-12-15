@@ -1,0 +1,165 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { configured, supabase } from './supabase';
+import { loadAll } from './data';
+import { friendlyError } from './format';
+import Login, { SetPassword } from './pages/Login';
+import Stock from './pages/Stock';
+import Product from './pages/Product';
+import Activity from './pages/Activity';
+import Transfers from './pages/Transfers';
+import Products from './pages/Products';
+import Team from './pages/Team';
+import { go, readRoute } from './route';
+
+// An invite or password-reset email lands here with `type=invite|recovery` in
+// the hash; supabase-js reads the token from it, and the person must then
+// choose a password. Captured before anything rewrites the hash.
+const arrivedToSetPassword = /type=(invite|recovery)/.test(location.hash);
+
+const STORE_KEY = 'ifaniwura.store';
+const remembered = () => { try { return localStorage.getItem(STORE_KEY) ?? ''; } catch { return ''; } };
+
+export default function App() {
+  const [session, setSession] = useState(undefined);
+  const [profile, setProfile] = useState(null);
+  const [route, setRoute] = useState(readRoute);
+  const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [toast, setToast] = useState('');
+  const [mustSetPassword, setMustSetPassword] = useState(arrivedToSetPassword);
+  const [storeId, setStoreIdState] = useState(remembered);
+
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute());
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    if (!configured) return;
+    supabase.auth.getSession().then(({ data: d }) => setSession(d.session));
+    const { data: d } = supabase.auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      if (event === 'PASSWORD_RECOVERY') setMustSetPassword(true);
+    });
+    return () => d.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!session) { setProfile(null); return; }
+    supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
+      .then(({ data: p }) => setProfile(p ?? { id: session.user.id, role: 'none', full_name: '' }));
+  }, [session]);
+
+  const refresh = useCallback(async () => {
+    try { setData(await loadAll()); setLoadError(''); }
+    catch (e) { setLoadError(friendlyError(e)); }
+  }, []);
+
+  useEffect(() => {
+    if (!profile || profile.role === 'none') return;
+    refresh();
+    // Another store may have sold something: refresh when the tab comes back.
+    const onFocus = () => document.visibilityState === 'visible' && refresh();
+    document.addEventListener('visibilitychange', onFocus);
+    return () => document.removeEventListener('visibilitychange', onFocus);
+  }, [profile, refresh]);
+
+  const isOwner = profile?.role === 'owner';
+  // Staff always work in their own store; the owner picks one, or all.
+  const known = (id) => !data || data.locations.some((l) => l.id === id);
+  const effectiveStore = isOwner ? (known(storeId) ? storeId : '') : profile?.location_id ?? '';
+  const setStoreId = (id) => { setStoreIdState(id); try { localStorage.setItem(STORE_KEY, id); } catch { /* private mode */ } };
+
+  // Products with their count at each store and at the store being viewed.
+  const stock = useMemo(() => {
+    if (!data) return null;
+    const per = {};
+    for (const l of data.levels) (per[l.product_id] ??= {})[l.location_id] = l.on_hand;
+    return data.products.map((p) => {
+      const perStore = per[p.id] ?? {};
+      const total = Object.values(perStore).reduce((s, n) => s + n, 0);
+      const on_hand = effectiveStore ? perStore[effectiveStore] ?? 0 : total;
+      return { ...p, perStore, total, on_hand, stock_value: on_hand * Number(p.cost_price) };
+    });
+  }, [data, effectiveStore]);
+
+  const notify = useCallback((msg) => {
+    setToast(msg);
+    clearTimeout(notify.t);
+    notify.t = setTimeout(() => setToast(''), 3500);
+  }, []);
+
+  if (!configured) return <Setup />;
+  if (session === undefined) return <div className="center muted">Loading…</div>;
+  if (!session) return <Login />;
+  if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); go('stock'); }} />;
+  if (!profile) return <div className="center muted">Loading your account…</div>;
+  if (profile.role === 'none') return <NoAccess email={session.user.email} />;
+  if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email} noStore />;
+
+  const locations = data?.locations ?? [];
+  const store = locations.find((l) => l.id === effectiveStore) ?? null;
+  const inTransit = data?.transfers ?? [];
+  const toReceive = inTransit.filter((t) => isOwner || t.to_location_id === profile.location_id).length;
+  const ctx = { stock, locations, store, storeId: effectiveStore, transfers: inTransit, refresh, notify, profile, isOwner };
+
+  const tabs = [
+    ['stock', 'Stock'],
+    ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
+    ['activity', 'Activity'],
+    ...(isOwner ? [['products', 'Products'], ['team', 'Team']] : []),
+  ];
+  const active = route.page === 'product' ? 'stock' : route.page;
+
+  return (
+    <>
+      <header className="bar">
+        <div className="wrap bar-in">
+          <a className="brand" href="#stock">Ifaniwura <span>Inventory</span></a>
+          {isOwner ? (
+            <select className="store-pick" value={effectiveStore} onChange={(e) => setStoreId(e.target.value)} aria-label="Store">
+              <option value="">All stores</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          ) : <span className="store-tag">{store?.name ?? ''}</span>}
+          <button className="ghost small" onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <nav className="tabs">
+            {tabs.map(([k, l]) => <a key={k} href={`#${k}`} className={active === k ? 'on' : ''}>{l}</a>)}
+          </nav>
+        </div>
+      </header>
+      <main className="wrap">
+        {loadError && <p className="error">{loadError} <button className="link" onClick={refresh}>Try again</button></p>}
+        {route.page === 'product' ? <Product id={route.id} {...ctx} />
+          : route.page === 'transfers' ? <Transfers {...ctx} />
+          : route.page === 'activity' ? <Activity {...ctx} />
+          : route.page === 'products' && isOwner ? <Products {...ctx} />
+          : route.page === 'team' && isOwner ? <Team {...ctx} />
+          : <Stock {...ctx} />}
+      </main>
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  );
+}
+
+function Setup() {
+  return (
+    <div className="center card narrow">
+      <h1>Almost there</h1>
+      <p>This app has no database settings yet. Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in Netlify under Site configuration → Environment variables (or in a local <code>.env</code> file), then redeploy.</p>
+    </div>
+  );
+}
+
+function NoAccess({ email, noStore }) {
+  return (
+    <div className="center card narrow">
+      <h1>{noStore ? 'No store yet' : 'No access yet'}</h1>
+      <p>{noStore
+        ? `You are signed in as ${email}. Ask the owner to assign you to a store under Team, then reload this page.`
+        : `You are signed in as ${email}, but this account has not been added to the team. Ask the owner to invite you.`}</p>
+      <button onClick={() => supabase.auth.signOut()}>Sign out</button>
+    </div>
+  );
+}

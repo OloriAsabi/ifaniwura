@@ -1,0 +1,39 @@
+const fmts = {};
+const fmt = (cur) => (fmts[cur] ??= new Intl.NumberFormat(cur === 'GBP' ? 'en-GB' : 'en-NG', { style: 'currency', currency: cur, maximumFractionDigits: 2 }));
+const count = new Intl.NumberFormat('en-NG');
+const when = new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+
+export const money = (n, cur = 'NGN') => fmt(cur).format(Number(n) || 0);
+export const symbol = (cur = 'NGN') => (cur === 'GBP' ? '£' : cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '₦');
+export const num = (n) => count.format(Number(n) || 0);
+export const dateTime = (s) => (s ? when.format(new Date(s)) : '—');
+
+// sign 0 = the person chooses (adjust). staff: whether non-owners may record it.
+export const KINDS = {
+  receive: { label: 'Received', verb: 'Receive stock', sign: 1, staff: true },
+  sale: { label: 'Sold', verb: 'Record sale', sign: -1, staff: true },
+  return: { label: 'Returned', verb: 'Customer return', sign: 1, staff: true },
+  damage: { label: 'Damaged / lost', verb: 'Damaged or lost', sign: -1, staff: true },
+  adjust: { label: 'Count adjustment', verb: 'Adjust count', sign: 0, staff: false },
+  opening: { label: 'Opening stock', verb: 'Opening stock', sign: 1, staff: false },
+  transfer_out: { label: 'Sent to another store', sign: -1, system: true },
+  transfer_in: { label: 'Arrived from transfer', sign: 1, system: true },
+};
+
+// Sale price for a store: the UK sells at the £ price, everyone else at ₦.
+export const priceFor = (p, cur) => (cur === 'GBP' ? p.sell_price_gbp : p.sell_price);
+
+// Low means at or below the reorder level at a store that carries the item
+// (has ever had a movement there). A store that never stocked it is not "low".
+export const lowStores = (p, locations) =>
+  !p.active ? [] : locations.filter((l) => l.id in p.perStore && p.perStore[l.id] <= p.reorder_level);
+
+export function friendlyError(err) {
+  const msg = err?.message || String(err || 'Something went wrong');
+  if (/Not enough stock|own store|receiving store|Only the owner|already/i.test(msg)) return msg;
+  if (/duplicate key.*sku/i.test(msg)) return 'Another product already uses that SKU.';
+  if (/row-level security/i.test(msg)) return 'Your account is not allowed to do that here. Ask the owner.';
+  if (/Invalid login credentials/i.test(msg)) return 'Wrong email or password.';
+  if (/Failed to fetch|NetworkError/i.test(msg)) return 'No connection. Check your internet and try again.';
+  return msg;
+}

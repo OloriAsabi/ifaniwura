@@ -1,0 +1,88 @@
+# Ifaniwura Inventory
+
+Stock tracking for Ifaniwura Limited's three stores: Lagos, Abuja and the UK.
+
+- **Stock per store**, with low-stock warnings at each store.
+- **Every movement is recorded**: received, sold, returned, damaged, sent between stores, corrected. Each one is dated and shows who recorded it. Stock on hand is calculated from these lines. Nobody can edit or delete them; a mistake is fixed with a count correction, so the history always adds up.
+- **Transfers between stores.** Sent stock leaves the sending store at once and is added to the receiving store only when someone there taps **Arrived**.
+- **Prices.** Nigeria sells in ₦ and the UK in £. Cost prices are in ₦, so stock value has one currency.
+- **Staff** record stock only at their own store. **Owners** see every store, manage products and staff, and are the only ones who set opening stock or correct counts.
+- **Spreadsheet import and CSV download.** Works on a phone browser.
+
+It's a React site (hosted on Netlify) and a Supabase database (Postgres, logins and access rules).
+
+---
+
+## Setting it up (about 20 minutes, one time)
+
+### 1. Create the database (Supabase)
+
+1. Sign up at https://supabase.com and create a **new project**. Pick a strong database password and keep it somewhere safe. For the region, Europe (London or Frankfurt) suits both Nigeria and the UK.
+2. Open **SQL Editor → New query**, paste the whole of `supabase/schema.sql`, and press **Run**. It creates the tables, the access rules and the three stores.
+3. Open **Authentication → Sign In / Providers → Email** and turn **off** "Allow new users to sign up". Staff join by invitation only.
+4. Open **Authentication → Users → Add user → Create new user**, and enter your own email and a password.
+5. Back in the **SQL Editor**, make yourself the owner (use your own email):
+   ```sql
+   update public.profiles set role = 'owner'
+   where id = (select id from auth.users where email = 'you@example.com');
+   ```
+6. Open **Project Settings → API** and copy the **Project URL** and the **anon public** key for step 2.
+
+### 2. Put the app online (Netlify)
+
+**Option A, from GitHub (recommended, since every change then redeploys itself):**
+1. Push this folder to a new private GitHub repository.
+2. In Netlify: **Add new site → Import an existing project → GitHub** and pick the repository. The build settings come from `netlify.toml`.
+3. Under **Site configuration → Environment variables**, add:
+   - `VITE_SUPABASE_URL`: the Project URL
+   - `VITE_SUPABASE_ANON_KEY`: the anon public key
+4. Run **Deploys → Trigger deploy**.
+
+**Option B, without GitHub:** create a `.env` file from `.env.example` with the two values, run `npm install && npm run build`, and drag the `dist` folder onto https://app.netlify.com/drop.
+
+The anon key is designed to be public. The access rules in the database protect the data.
+
+### 3. Point Supabase's emails at your site
+
+In Supabase, open **Authentication → URL Configuration**:
+- **Site URL**: your Netlify address, for example `https://ifaniwura-inventory.netlify.app`
+- **Redirect URLs**: add the same address followed by `/**`
+
+Without this step, invite and password-reset emails send people to `localhost`.
+
+### 4. Add products and staff
+
+1. Sign in on your Netlify address.
+2. **Products → Import from spreadsheet → Download template.** Fill it in using Excel or Google Sheets, save it as CSV, and import it. The columns `opening_lagos`, `opening_abuja` and `opening_uk` set the starting stock at each store.
+3. **Invite staff:** in Supabase, open **Authentication → Users → Invite user**. When they've set their password, open **Team** in the app and choose their store. They can't see or record anything until you do.
+
+---
+
+## Daily use
+
+| Task | Where |
+|---|---|
+| Sale | Stock → product → **Record sale** |
+| Delivery from a supplier | product → **Receive stock** (add the supplier and invoice number as a note) |
+| Send stock to another store | product → **Send to another store** |
+| Stock arrived from another store | **Transfers → Arrived** |
+| Customer return / broken item | **Customer return** / **Damaged or lost** |
+| Physical count doesn't match | Owner: product → **Adjust count**, with a reason |
+| Today's sales, full history, CSV | **Activity** |
+
+## Changing things later
+
+- **Add a store:** in Supabase SQL Editor, run `insert into public.locations (name, currency) values ('Ibadan', 'NGN');`. To include it in the import template, just reload the app.
+- **Back up your data:** Supabase backs up paid projects daily. On the free plan, download the stock CSV and the Activity CSV regularly.
+- **Free plan limits:** Supabase pauses a free project after about a week with no activity, and the app stops working until you restore it from the Supabase dashboard. Daily use by the stores keeps it active. For a business, the $25/month Pro plan avoids pausing and adds daily backups.
+
+## Development
+
+```bash
+npm install
+cp .env.example .env   # fill in the two values
+npm run dev            # http://localhost:5173
+npm run test:db        # checks every access rule against a real Postgres (PGlite)
+```
+
+`supabase/schema.sql` can be run again safely after changes.
