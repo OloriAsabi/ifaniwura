@@ -426,13 +426,13 @@ function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }: Form
           <input type="number" inputMode="numeric" min="1" step="1" required autoFocus value={count} onChange={(e) => setCount(e.target.value)} />
         </label>
         <label>Labour for this batch (₦)
-          <input type="number" inputMode="decimal" min="0" step="0.01" value={labour} onChange={(e) => setLabour(e.target.value)} placeholder="Tailor, artisan pay" />
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={labour} onChange={(e) => setLabour(e.target.value)} placeholder="Filling, labelling, packing pay" />
         </label>
         <label>Other costs for this batch (₦)
-          <input type="number" inputMode="decimal" min="0" step="0.01" value={other} onChange={(e) => setOther(e.target.value)} placeholder="Dyeing, power, delivery of materials" />
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={other} onChange={(e) => setOther(e.target.value)} placeholder="Gas, power, filtering, transport" />
         </label>
         <label>Note (optional)
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Batch no., who made it" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Batch no. (e.g. HON-2612-01), who made it" />
         </label>
       </div>
       {loc && (
