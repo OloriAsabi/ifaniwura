@@ -1,7 +1,7 @@
 // Small RFC 4180 CSV reader/writer: quoted fields, embedded commas, quotes, newlines.
 export type CsvRow = Record<string, string>;
 
-export function parseCsv(text: string): CsvRow[] {
+function csvRows(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], field = '', quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -18,7 +18,14 @@ export function parseCsv(text: string): CsvRow[] {
     } else field += c;
   }
   if (field !== '' || row.length) { row.push(field); rows.push(row); }
-  const nonEmpty = rows.filter((r) => r.some((v) => v.trim() !== ''));
+  return rows.filter((r) => r.some((v) => v.trim() !== ''));
+}
+
+// The column headings, even when there are no rows under them yet.
+export const csvHeadings = (text: string): string[] => csvRows(text)[0] ?? [];
+
+export function parseCsv(text: string): CsvRow[] {
+  const nonEmpty = csvRows(text);
   if (!nonEmpty.length) return [];
   const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));

@@ -79,7 +79,8 @@ The **Patients** tab holds the clinic's registration and health records: details
 - Every record opened, added, changed or deleted is written to the **Access log** (owner only). Nobody can edit the log.
 - Each patient can have a **patient ID** (HC-0001…). New patients get the next free one.
 - **Treatments & follow-ups:** remedies given (form, dosage, frequency, batch), then how the client responds (severity 0–10, side effects, feedback) and the next appointment. Upcoming appointments are listed at the top of **Patients**.
-- **Import from Google Forms:** works with both the registration form and the treatment & follow-up form. Open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Forms**. Import registrations first; follow-ups find their patient by ID, or by name for a patient with no ID yet (the ID is then saved). Responses already imported are skipped. Delete the downloaded file afterwards.
+- **Client feedback:** each patient's page has their own feedback form link (from the sheet's *Client Feedback Link* column), to copy or send on WhatsApp. Their answers appear under **Client feedback**, flagged when they report a side effect or ask for a call.
+- **Import from Google Forms:** works with the registration, treatment & follow-up and client feedback forms, including each tab of the combined *Herbal Clinic Records* sheet (download each tab as its own CSV). Dates may be day-first (18/11/2026). Open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Forms**. Import registrations first; follow-ups find their patient by ID, or by name for a patient with no ID yet (the ID is then saved). Responses already imported are skipped. Delete the downloaded file afterwards.
 
 ## Purchases
 

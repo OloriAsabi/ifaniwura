@@ -241,6 +241,12 @@ await ok('allowed staff record a treatment and follow-up', async () => {
   await as(U.lagos, `insert into patient_treatments (patient_id, remedies, severity, side_effects, next_appointment, source_ref) values ($1, 'Bitter leaf tea', 4, false, current_date + 14, 'fu-1')`, [PT]);
   eq((await as(U.lagos, `select 1 from patient_treatments`)).rows.length, 2);
 });
+await ok('allowed staff import client feedback once', async () => {
+  for (let i = 0; i < 2; i++)
+    await as(U.lagos, `insert into patient_feedback (patient_id, satisfaction, source_ref) values ($1, 'Very satisfied', 'fb-1') on conflict (source_ref) do nothing`, [PT]);
+  eq((await as(U.lagos, `select 1 from patient_feedback`)).rows.length, 1);
+  eq((await as(U.uk, `select 1 from patient_feedback`)).rows.length, 0);
+});
 await refused('two patients with the same patient ID', () => as(U.owner, `insert into patients (full_name, patient_no) values ('Other', 'hc-0001')`), /duplicate key/);
 await refused('a severity outside 0 to 10', () => as(U.lagos, `insert into patient_treatments (patient_id, severity) values ($1, 11)`, [PT]), /check constraint/);
 await refused('allowed staff delete a patient', () => as(U.lagos, `delete from patients where id = $1`, [PT]));
@@ -252,12 +258,13 @@ await refused('an unassigned account given access reads patients', async () => {
 });
 await ok('the access log shows who added, changed and opened the record', async () => {
   const acts = (await as(U.owner, `select action from patient_access_log where patient_id = $1 order by id`, [PT])).rows.map((r) => r.action);
-  eq(acts.join(','), 'added,visit added,treatment added,visit added,changed,viewed,changed,treatment added');
+  eq(acts.join(','), 'added,visit added,treatment added,visit added,changed,viewed,changed,treatment added,feedback added');
 });
 await ok('owner deletes a patient and their visits', async () => {
   await as(U.owner, `delete from patients where id = $1`, [PT]);
   eq((await as(U.owner, `select 1 from patient_visits where patient_id = $1`, [PT])).rows.length, 0);
   eq((await as(U.owner, `select 1 from patient_treatments where patient_id = $1`, [PT])).rows.length, 0);
+  eq((await as(U.owner, `select 1 from patient_feedback where patient_id = $1`, [PT])).rows.length, 0);
   eq((await as(U.owner, `select action from patient_access_log where patient_id = $1 order by id desc limit 1`, [PT])).rows[0].action, 'deleted');
 });
 
@@ -266,7 +273,7 @@ await ok('an unassigned new account reads its own profile only', async () => {
   const r = await as(U.stranger, `select id from profiles`); eq(r.rows.length, 1);
 });
 await ok('an unassigned new account reads no products, stock or stores', async () => {
-  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_access_log'])
+  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_access_log'])
     eq((await as(U.stranger, `select 1 from ${t}`)).rows.length, 0);
 });
 await refused('an unassigned new account records a sale', () => sell(U.stranger, 'UK', [[P, 1]]), /own store/);

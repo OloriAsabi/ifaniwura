@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { parseCsv } from '../csv';
-import { isFollowUpCsv, matchPatient, nextPatientNo, parseFollowUps, parseResponses, personKey, digits, type Parsed, type ParsedTreatment } from '../patientImport';
-import { importPatients, importTreatments, importVisits, loadPatientLog, loadPatients, loadUpcoming, setPatientNo } from '../data';
+import { csvHeadings, parseCsv } from '../csv';
+import { detectForm, matchPatient, nextPatientNo, parseFeedback, parseFollowUps, parseResponses, personKey, digits, type Parsed, type ParsedFeedback, type ParsedTreatment } from '../patientImport';
+import { importFeedback, importPatients, importTreatments, importVisits, loadPatientLog, loadPatients, loadUpcoming, updatePatientRefs } from '../data';
 import { dateTime, friendlyError, num } from '../format';
 import type { PageProps, Patient, PatientFields, PatientLogEntry, PatientTreatment } from '../types';
 import { PatientForm, BLANK_PATIENT, PRIVACY } from './Patient';
@@ -73,7 +73,8 @@ export default function Patients({ isOwner, notify, storeId }: PageProps) {
 
 type Loaded =
   | { kind: 'registration'; parsed: Parsed[] }
-  | { kind: 'followup'; parsed: ParsedTreatment[] };
+  | { kind: 'followup'; parsed: ParsedTreatment[] }
+  | { kind: 'feedback'; parsed: ParsedFeedback[] };
 
 function Import({ existing, storeId, onDone }: { existing: Patient[]; storeId: string; onDone: (msg: string) => Promise<void> }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -84,61 +85,83 @@ function Import({ existing, storeId, onDone }: { existing: Patient[]; storeId: s
 
   const read = async (file: File) => {
     setErr(''); setLoaded(null);
-    const rows = parseCsv(await file.text());
-    if (isFollowUpCsv(rows)) {
-      const r = parseFollowUps(rows);
-      const unmatched = r.parsed.map((t) => matchPatient(t, existing).problem).filter((x): x is string => !!x);
-      setLoaded({ kind: 'followup', parsed: r.parsed }); setProblems([...r.problems, ...unmatched]);
-    } else {
+    const text = await file.text();
+    const rows = parseCsv(text);
+    const kind = detectForm(csvHeadings(text));
+    if (kind === 'registration') {
       const r = parseResponses(rows, storeId);
-      setLoaded({ kind: 'registration', parsed: r.parsed }); setProblems(r.problems);
+      setLoaded({ kind, parsed: r.parsed }); setProblems(r.problems);
+    } else {
+      const r = kind === 'followup' ? parseFollowUps(rows) : parseFeedback(rows);
+      const unmatched = r.parsed.map((t) => matchPatient(t, existing).problem).filter((x): x is string => !!x);
+      setLoaded(kind === 'followup' ? { kind, parsed: r.parsed as ParsedTreatment[] } : { kind, parsed: r.parsed as ParsedFeedback[] });
+      setProblems([...r.problems, ...unmatched]);
     }
   };
 
+  // A registration belongs to an existing patient with the same patient ID,
+  // else the same name and phone.
+  const existingFor = (p: Parsed) => (p.patient.patient_no && existing.find((e) => (e.patient_no ?? '').toUpperCase() === p.patient.patient_no))
+    || existing.find((e) => e.id === known.get(p.key));
+
   const runRegistration = async (parsed: Parsed[]) => {
-    const ids = new Map(known);
-    // One new patient per person, using their earliest response for the details.
+    const ids = new Map<string, string>(); // person key → patient id
     const firsts = new Map<string, PatientFields>();
-    for (const p of parsed) if (!ids.has(p.key) && !firsts.has(p.key)) firsts.set(p.key, p.patient);
+    for (const p of parsed) {
+      const e = existingFor(p);
+      if (e) {
+        ids.set(p.key, e.id);
+        // Fill in an ID or feedback link the record doesn't have yet.
+        const refs: { patient_no?: string; feedback_link?: string } = {};
+        if (!e.patient_no && p.patient.patient_no) refs.patient_no = p.patient.patient_no;
+        if (!e.feedback_link && p.patient.feedback_link) refs.feedback_link = p.patient.feedback_link;
+        if (Object.keys(refs).length) await updatePatientRefs(e.id, refs);
+      } else if (!firsts.has(p.key)) firsts.set(p.key, p.patient);
+    }
     const created = await importPatients([...firsts.values()]);
     for (const c of created) ids.set(personKey(c.full_name, c.phone), c.id);
     await importVisits(parsed.map((p) => ({ ...p.visit, patient_id: ids.get(p.key)!, source_ref: p.ref })));
     return `Imported ${num(parsed.length)} registrations: ${num(created.length)} new patients. Responses imported before were skipped.`;
   };
 
-  const runFollowUps = async (parsed: ParsedTreatment[]) => {
-    const rows: Parameters<typeof importTreatments>[0] = [];
+  const runMatched = async <T extends { patientNo: string; name: string; phone: string; ref: string }>(parsed: T[], save: (rows: (T & { patient_id: string })[]) => Promise<unknown>, what: string) => {
+    const rows: (T & { patient_id: string })[] = [];
     const ids = new Map<string, string>(); // patient id → patient ID to save
     for (const t of parsed) {
       const m = matchPatient(t, existing);
       if (!m.patient) continue;
       if (m.setNo) ids.set(m.patient.id, t.patientNo);
-      rows.push({ ...t.treatment, patient_id: m.patient.id, source_ref: t.ref });
+      rows.push({ ...t, patient_id: m.patient.id });
     }
-    for (const [id, no] of ids) await setPatientNo(id, no);
-    if (rows.length) await importTreatments(rows);
+    for (const [id, no] of ids) await updatePatientRefs(id, { patient_no: no });
+    if (rows.length) await save(rows);
     const skipped = parsed.length - rows.length;
-    return `Imported ${num(rows.length)} treatment and follow-up records${skipped ? `; ${num(skipped)} skipped (see the reasons before importing)` : ''}. Records imported before were skipped.`;
+    return `Imported ${num(rows.length)} ${what}${skipped ? `; ${num(skipped)} skipped (see the reasons before importing)` : ''}. Records imported before were skipped.`;
   };
 
   const run = async () => {
     if (!loaded) return;
     setBusy(true); setErr('');
-    try { await onDone(loaded.kind === 'followup' ? await runFollowUps(loaded.parsed) : await runRegistration(loaded.parsed)); }
-    catch (e) { setErr(friendlyError(e)); setBusy(false); }
+    try {
+      await onDone(loaded.kind === 'registration' ? await runRegistration(loaded.parsed)
+        : loaded.kind === 'followup' ? await runMatched(loaded.parsed, (rows) => importTreatments(rows.map((r) => ({ ...r.treatment, patient_id: r.patient_id, source_ref: r.ref }))), 'treatment and follow-up records')
+        : await runMatched(loaded.parsed, (rows) => importFeedback(rows.map((r) => ({ ...r.feedback, patient_id: r.patient_id, source_ref: r.ref }))), 'client feedback responses'));
+    } catch (e) { setErr(friendlyError(e)); setBusy(false); }
   };
 
   const people = loaded?.kind === 'registration' ? new Set(loaded.parsed.map((p) => p.key)) : new Set<string>();
-  const newPeople = [...people].filter((k) => !known.has(k)).length;
-  const matched = loaded?.kind === 'followup' ? loaded.parsed.filter((t) => matchPatient(t, existing).patient).length : 0;
+  const newPeople = loaded?.kind === 'registration'
+    ? new Set(loaded.parsed.filter((p) => !existingFor(p)).map((p) => p.key)).size : 0;
+  const matched = loaded && loaded.kind !== 'registration'
+    ? (loaded.parsed as { patientNo: string; name: string; phone: string }[]).filter((t) => matchPatient(t, existing).patient).length : 0;
 
   return (
     <div className="card">
       <h2>Import from Google Forms</h2>
-      <p>Works with both forms: <b>Patient Registration &amp; Health Record</b> and <b>Treatment &amp; Follow-up Record</b>. Import registrations first, so follow-ups can find their patient.</p>
+      <p>Works with the <b>Patient Registration &amp; Health Record</b>, <b>Treatment &amp; Follow-up Record</b> and <b>Client Feedback</b> forms, and with the tabs of the combined <b>Herbal Clinic Records</b> sheet. Import registrations first, so the others can find their patient.</p>
       <ol className="small">
         <li>Open the form, then <b>Responses → View in Sheets</b>.</li>
-        <li>In the sheet: <b>File → Download → Comma-separated values (.csv)</b>.</li>
+        <li>In the sheet, open the tab you want, then <b>File → Download → Comma-separated values (.csv)</b>. Each tab downloads separately.</li>
         <li>Choose that file below. You can import the whole sheet again later: responses already imported are skipped.</li>
       </ol>
       <p className="muted small">Delete the downloaded file from your phone or computer afterwards.</p>
@@ -147,13 +170,14 @@ function Import({ existing, storeId, onDone }: { existing: Patient[]; storeId: s
       {loaded?.kind === 'registration' && (
         <p><b>Registration form:</b> {num(loaded.parsed.length)} responses from {num(people.size)} people: {num(newPeople)} new patients, {num(people.size - newPeople)} already registered.</p>
       )}
-      {loaded?.kind === 'followup' && (
-        <p><b>Treatment &amp; follow-up form:</b> {num(loaded.parsed.length)} records, {num(matched)} matched to a registered patient.</p>
+      {loaded && loaded.kind !== 'registration' && (
+        <p><b>{loaded.kind === 'followup' ? 'Treatment & follow-up form' : 'Client feedback form'}:</b> {num(loaded.parsed.length)} responses, {num(matched)} matched to a registered patient.</p>
       )}
+      {loaded && loaded.parsed.length === 0 && problems.length === 0 && <p className="muted">This file has no responses yet.</p>}
       {loaded && <>
         {err && <p className="error">{err}</p>}
-        <button onClick={run} disabled={busy || !loaded.parsed.length || (loaded.kind === 'followup' && !matched)}>
-          {busy ? 'Importing…' : `Import ${num(loaded.kind === 'followup' ? matched : loaded.parsed.length)} records`}
+        <button onClick={run} disabled={busy || !loaded.parsed.length || (loaded.kind !== 'registration' && !matched)}>
+          {busy ? 'Importing…' : `Import ${num(loaded.kind !== 'registration' ? matched : loaded.parsed.length)} records`}
         </button>
       </>}
     </div>

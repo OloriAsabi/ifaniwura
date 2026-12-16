@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { deletePatient, deleteTreatment, deleteVisit, loadPatient, logPatientView, savePatient, saveTreatment, saveVisit } from '../data';
+import { deleteFeedback, deletePatient, deleteTreatment, deleteVisit, loadPatient, logPatientView, savePatient, saveTreatment, saveVisit } from '../data';
 import { dateTime, friendlyError } from '../format';
-import type { PageProps, Patient as PatientRow, PatientFields, PatientTreatment, PatientVisit, TreatmentFields, VisitFields } from '../types';
+import { feedbackLink, waNumber, whatsappFeedback } from '../clinic';
+import type { PageProps, Patient as PatientRow, PatientFeedback, PatientFields, PatientTreatment, PatientVisit, TreatmentFields, VisitFields } from '../types';
 
 export const PRIVACY = 'Patient records are private health information. Open them only to care for the patient, and do not copy, photograph or share them. Every record you open or change is logged.';
 
@@ -10,7 +11,7 @@ const today = () => new Date().toLocaleDateString('en-CA');
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString() : '—');
 
 export const BLANK_PATIENT: PatientFields = {
-  patient_no: null, full_name: '', age: null, gender: '', phone: '', address: '', occupation: '', next_of_kin: '',
+  patient_no: null, feedback_link: '', full_name: '', age: null, gender: '', phone: '', address: '', occupation: '', next_of_kin: '',
   genotype: '', blood_group: '', allergies: '', previous_surgeries: '', family_history: '', hereditary_conditions: '',
   consent: false, registered_on: today(), location_id: null,
 };
@@ -36,6 +37,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const [patient, setPatient] = useState<PatientRow | null | undefined>(undefined);
   const [visits, setVisits] = useState<PatientVisit[]>([]);
   const [treatments, setTreatments] = useState<PatientTreatment[]>([]);
+  const [feedback, setFeedback] = useState<PatientFeedback[]>([]);
   const [treatmentEdit, setTreatmentEdit] = useState<PatientTreatment | null>(null);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState<'' | 'details' | 'visit' | 'treatment'>('');
@@ -43,7 +45,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const logged = useRef('');
 
   const load = async () => {
-    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); setTreatments(r.treatments); }
+    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); setTreatments(r.treatments); setFeedback(r.feedback); }
     catch (e) { setErr(friendlyError(e)); setPatient(null); }
   };
   useEffect(() => {
@@ -58,6 +60,11 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const remove = async () => {
     if (!window.confirm(`Delete ${patient.full_name} and all their visits for good? This cannot be undone.`)) return;
     try { await deletePatient(patient.id); notify(`Deleted ${patient.full_name}'s record`); navigate('/patients'); }
+    catch (e) { setErr(friendlyError(e)); }
+  };
+  const removeFeedback = async (f: PatientFeedback) => {
+    if (!window.confirm(`Delete the feedback of ${day(f.submitted_on)}? This cannot be undone.`)) return;
+    try { await deleteFeedback(f.id); notify('Feedback deleted'); await load(); }
     catch (e) { setErr(friendlyError(e)); }
   };
   const removeTreatment = async (t: PatientTreatment) => {
@@ -104,6 +111,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
             <Fact label="Registered">{day(patient.registered_on)}</Fact>
             <Fact label="Consent">{patient.consent ? 'Given' : 'Not recorded'}</Fact>
           </dl>
+          <FeedbackLink patient={patient} notify={notify} />
         </section>
       )}
 
@@ -143,6 +151,38 @@ export default function Patient({ isOwner, notify }: PageProps) {
             <Fact label="Next appointment">{t.next_appointment ? day(t.next_appointment) : ''}</Fact>
           </dl>
           <p className="muted small">Recorded {dateTime(t.created_at)}{t.profiles?.full_name ? ` by ${t.profiles.full_name}` : ''}{t.source_ref ? ' · from the Google Form' : ''}</p>
+        </article>
+      ))}
+
+      <h2>Client feedback</h2>
+      {feedback.length === 0 ? <p className="muted">No feedback from this client yet.{' Send them the feedback form with the button above.'}</p> : feedback.map((f) => (
+        <article key={f.id} className="card visit">
+          <div className="head-row">
+            <h3>{day(f.submitted_on)}{f.satisfaction ? ` · ${f.satisfaction}` : ''}</h3>
+            {isOwner && <div className="actions tight"><button className="ghost small" onClick={() => removeFeedback(f)}>Delete</button></div>}
+          </div>
+          {/^y/i.test(f.wants_call) && <p><span className="alert-tag">Asked for a call from the clinic</span></p>}
+          {f.side_effects_notes && <p><span className="alert-tag">Side effect reported</span></p>}
+          <dl className="facts">
+            <Fact label="Product(s) used" wide>{f.products_used}</Fact>
+            <Fact label="Started">{f.started_using}</Fact>
+            <Fact label="Still using">{f.still_using}</Fact>
+            <Fact label="Why they stopped" wide>{f.stopped_why}</Fact>
+            <Fact label="Took it as told">{f.took_as_told}</Fact>
+            <Fact label="Feels now">{f.feel_now}</Fact>
+            <Fact label="Symptoms before">{f.severity_before}</Fact>
+            <Fact label="Symptoms now">{f.severity_now}</Fact>
+            <Fact label="What improved, what didn't" wide>{f.symptom_changes}</Fact>
+            <Fact label="Noticed after using" wide>{f.noticed_effects}</Fact>
+            <Fact label="Side effects" wide>{f.side_effects_notes}</Fact>
+            <Fact label="Other medicine at the same time">{f.other_medicine}</Fact>
+            <Fact label="Which medicines" wide>{f.other_medicines}</Fact>
+            <Fact label="Ease of use">{f.ease_of_use}</Fact>
+            <Fact label="Satisfaction">{f.satisfaction}</Fact>
+            <Fact label="Would recommend">{f.would_recommend}</Fact>
+            <Fact label="Wants a call">{f.wants_call}</Fact>
+            <Fact label="Comments or questions" wide>{f.comments}</Fact>
+          </dl>
         </article>
       ))}
 
@@ -189,7 +229,29 @@ export default function Patient({ isOwner, notify }: PageProps) {
 // Empty answers are left out, so a record shows only what was filled in.
 function Fact({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   if (children == null || children === '') return null;
-  return <div className={wide ? 'span2' : ''}><dt>{label}</dt><dd className="clinical">{children}</dd></div>;
+  return <div className={wide ? 'span2' : ''}><dt>{label}</dt><dd className="clinical">{typeof children === 'string' ? <Linked text={children} /> : children}</dd></div>;
+}
+
+// Web addresses (such as lab results uploaded through the form) open in a new tab.
+function Linked({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/\S+)/g);
+  return <>{parts.map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noreferrer noopener">{/drive\.google|docs\.google/.test(p) ? 'Open file' : p}</a> : p))}</>;
+}
+
+// Send the client their feedback form on WhatsApp, or copy the link.
+function FeedbackLink({ patient, notify }: { patient: PatientRow; notify: (m: string) => void }) {
+  const known = !!waNumber(patient.phone);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(feedbackLink(patient)); notify('Feedback link copied'); }
+    catch { notify('Could not copy the link'); }
+  };
+  return (
+    <div className="actions">
+      <a className="button" href={whatsappFeedback(patient)} target="_blank" rel="noreferrer noopener">Send feedback form on WhatsApp</a>
+      <button type="button" className="ghost" onClick={copy}>Copy feedback link</button>
+      {!known && <span className="muted small">No WhatsApp number saved: WhatsApp will ask who to send it to.</span>}
+    </div>
+  );
 }
 
 type Setter<T> = (k: keyof T) => (e: { target: { value: string } }) => void;
@@ -210,7 +272,7 @@ export function PatientForm({ id, initial, onDone }: { id?: string; initial: Pat
     const { full_name, age: _a, gender, phone, address, occupation, next_of_kin, genotype, blood_group, allergies, previous_surgeries, family_history, hereditary_conditions, consent, registered_on, location_id } = f;
     try {
       const saved = await savePatient({
-        patient_no, full_name: full_name.trim(), age, gender: gender.trim(), phone: phone.trim(), address: address.trim(), occupation: occupation.trim(),
+        patient_no, feedback_link: f.feedback_link ?? '', full_name: full_name.trim(), age, gender: gender.trim(), phone: phone.trim(), address: address.trim(), occupation: occupation.trim(),
         next_of_kin: next_of_kin.trim(), genotype: genotype.trim(), blood_group: blood_group.trim(), allergies: allergies.trim(),
         previous_surgeries: previous_surgeries.trim(), family_history: family_history.trim(), hereditary_conditions: hereditary_conditions.trim(),
         consent, registered_on: registered_on || today(), location_id,

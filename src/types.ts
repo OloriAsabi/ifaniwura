@@ -201,6 +201,7 @@ export interface PageProps {
 export interface Patient {
   id: string;
   patient_no: string | null;
+  feedback_link: string;
   full_name: string;
   age: number | null;
   gender: string;
@@ -285,3 +286,30 @@ export interface PatientTreatment {
   patients?: { full_name: string; patient_no: string | null } | null;
 }
 export type TreatmentFields = Omit<PatientTreatment, 'id' | 'patient_id' | 'created_at' | 'profiles' | 'patients' | 'source_ref'>;
+
+export interface PatientFeedback {
+  id: string;
+  patient_id: string;
+  submitted_on: string;
+  products_used: string;
+  started_using: string;
+  still_using: string;
+  stopped_why: string;
+  took_as_told: string;
+  feel_now: string;
+  severity_before: string;
+  severity_now: string;
+  symptom_changes: string;
+  noticed_effects: string;
+  side_effects_notes: string;
+  other_medicine: string;
+  other_medicines: string;
+  ease_of_use: string;
+  satisfaction: string;
+  would_recommend: string;
+  wants_call: string;
+  comments: string;
+  source_ref?: string | null;
+  created_at: string;
+}
+export type FeedbackFields = Omit<PatientFeedback, 'id' | 'patient_id' | 'created_at' | 'source_ref'>;
