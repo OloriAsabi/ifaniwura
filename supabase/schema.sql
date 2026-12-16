@@ -843,6 +843,22 @@ create table if not exists public.patient_feedback (
 
 create index if not exists patient_feedback_patient_idx on public.patient_feedback (patient_id, submitted_on desc);
 
+-- Lab results, scans and photos attached to a visit. The files themselves are
+-- in the private Storage bucket "patient-files" (see the end); this lists them.
+create table if not exists public.patient_files (
+  id          uuid primary key default gen_random_uuid(),
+  patient_id  uuid not null references public.patients (id) on delete cascade,
+  visit_id    uuid references public.patient_visits (id) on delete cascade,
+  path        text not null unique,
+  name        text not null default '',
+  mime_type   text not null default '',
+  size_bytes  bigint,
+  created_by  uuid references public.profiles (id) default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists patient_files_patient_idx on public.patient_files (patient_id, created_at desc);
+
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin new.updated_at := now(); return new; end $$;
@@ -877,7 +893,8 @@ alter table public.patient_access_log add constraint patient_access_log_action_c
   'viewed', 'added', 'changed', 'deleted',
   'visit added', 'visit changed', 'visit deleted',
   'treatment added', 'treatment changed', 'treatment deleted',
-  'feedback added', 'feedback changed', 'feedback deleted'));
+  'feedback added', 'feedback changed', 'feedback deleted',
+  'file added', 'file changed', 'file deleted', 'file opened'));
 
 create or replace function public.log_patient_view(p_patient uuid)
 returns void language plpgsql security definer set search_path = public as $$
@@ -887,6 +904,17 @@ begin
   end if;
   insert into public.patient_access_log (patient_id, patient_name, action, user_id)
   select id, full_name, 'viewed', auth.uid() from public.patients where id = p_patient;
+end $$;
+
+create or replace function public.log_file_open(p_file uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_see_patients() then
+    raise exception 'Only the owner and staff allowed to see patients can open patient records' using errcode = '42501';
+  end if;
+  insert into public.patient_access_log (patient_id, patient_name, action, user_id)
+  select f.patient_id, p.full_name, 'file opened', auth.uid()
+  from public.patient_files f join public.patients p on p.id = f.patient_id where f.id = p_file;
 end $$;
 
 create or replace function public.log_patient_change()
@@ -904,7 +932,8 @@ begin
     if tg_op = 'DELETE' and not exists (select 1 from public.patients where id = pid) then return old; end if;
     insert into public.patient_access_log (patient_id, patient_name, action, user_id)
     select pid, coalesce((select full_name from public.patients where id = pid), ''),
-           (case tg_table_name when 'patient_visits' then 'visit ' when 'patient_feedback' then 'feedback ' else 'treatment ' end) || verb, auth.uid();
+           (case tg_table_name when 'patient_visits' then 'visit ' when 'patient_feedback' then 'feedback '
+                                when 'patient_files' then 'file ' else 'treatment ' end) || verb, auth.uid();
   end if;
   return coalesce(new, old);
 end $$;
@@ -918,6 +947,9 @@ create trigger patient_visits_log after insert or update or delete on public.pat
 drop trigger if exists patient_feedback_log on public.patient_feedback;
 create trigger patient_feedback_log after insert or update or delete on public.patient_feedback
   for each row execute function public.log_patient_change();
+drop trigger if exists patient_files_log on public.patient_files;
+create trigger patient_files_log after insert or update or delete on public.patient_files
+  for each row execute function public.log_patient_change();
 drop trigger if exists patient_treatments_log on public.patient_treatments;
 create trigger patient_treatments_log after insert or update or delete on public.patient_treatments
   for each row execute function public.log_patient_change();
@@ -927,6 +959,7 @@ alter table public.patient_visits     enable row level security;
 alter table public.patient_access_log enable row level security;
 alter table public.patient_treatments enable row level security;
 alter table public.patient_feedback   enable row level security;
+alter table public.patient_files      enable row level security;
 
 drop policy if exists "clinic reads patients" on public.patients;
 create policy "clinic reads patients" on public.patients
@@ -980,11 +1013,22 @@ drop policy if exists "owner deletes feedback" on public.patient_feedback;
 create policy "owner deletes feedback" on public.patient_feedback
   for delete to authenticated using (public.is_owner());
 
+drop policy if exists "clinic reads files" on public.patient_files;
+create policy "clinic reads files" on public.patient_files
+  for select to authenticated using (public.can_see_patients());
+drop policy if exists "clinic adds files" on public.patient_files;
+create policy "clinic adds files" on public.patient_files
+  for insert to authenticated with check (public.can_see_patients() and created_by = auth.uid());
+drop policy if exists "owner deletes files" on public.patient_files;
+create policy "owner deletes files" on public.patient_files
+  for delete to authenticated using (public.is_owner());
+
 drop policy if exists "owner reads the patient log" on public.patient_access_log;
 create policy "owner reads the patient log" on public.patient_access_log
   for select to authenticated using (public.is_owner());
 
 grant execute on function public.log_patient_view(uuid) to authenticated;
+grant execute on function public.log_file_open(uuid) to authenticated;
 
 -- ── Special requests ───────────────────────────────────────────────────────
 -- Custom orders (a mixture, oil or spiritual item made for one client) and
@@ -1070,7 +1114,7 @@ drop policy if exists "owner removes request payments" on public.request_payment
 create policy "owner removes request payments" on public.request_payments
   for delete to authenticated using (public.is_owner());
 
--- ── Product photos ─────────────────────────────────────────────────────────
+-- ── Product photos and patient files ───────────────────────────────────────
 -- A public Storage bucket: anyone with a photo's link can see it (they show in
 -- the app and on nothing private), but only an owner can add, replace or remove
 -- one. Skipped where Supabase Storage isn't present (the local tests).
@@ -1080,6 +1124,21 @@ begin
   insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
   values ('product-images', 'product-images', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
   on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+  -- Patient files: private. Opened only through short-lived signed links.
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('patient-files', 'patient-files', false, 10485760, array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'])
+  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+  drop policy if exists "clinic reads patient files" on storage.objects;
+  create policy "clinic reads patient files" on storage.objects
+    for select to authenticated using (bucket_id = 'patient-files' and public.can_see_patients());
+  drop policy if exists "clinic adds patient files" on storage.objects;
+  create policy "clinic adds patient files" on storage.objects
+    for insert to authenticated with check (bucket_id = 'patient-files' and public.can_see_patients());
+  drop policy if exists "owner removes patient files" on storage.objects;
+  create policy "owner removes patient files" on storage.objects
+    for delete to authenticated using (bucket_id = 'patient-files' and public.is_owner());
 
   drop policy if exists "owner adds product photos" on storage.objects;
   create policy "owner adds product photos" on storage.objects

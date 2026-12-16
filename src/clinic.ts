@@ -34,3 +34,9 @@ export function feedbackMessage(p: Pick<Patient, 'feedback_link' | 'patient_no' 
 // number is known, otherwise WhatsApp asks who to send it to.
 export const whatsappFeedback = (p: Pick<Patient, 'feedback_link' | 'patient_no' | 'full_name' | 'phone'>) =>
   `https://wa.me/${waNumber(p.phone)}?text=${encodeURIComponent(feedbackMessage(p))}`;
+
+// The "Patient Registration & Health Record" Google Form, for patients who fill
+// it in themselves (staff can register patients in the app instead).
+export const REGISTRATION_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSfe7BZQMoC7n3dM13hpD_RfoMASiDSbdA2JshzYRUrJqmi9Sg/viewform';
+export const registrationMessage = () =>
+  `Hello, welcome to Ifaniwura Herbal Clinic. Please fill in this registration form before your visit: ${REGISTRATION_FORM}`;

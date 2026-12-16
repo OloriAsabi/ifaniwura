@@ -351,3 +351,14 @@ export interface SpecialRequest {
   request_payments?: Pick<RequestPayment, 'amount'>[];
 }
 export type RequestFields = Pick<SpecialRequest, 'kind' | 'title' | 'details' | 'client_name' | 'client_phone' | 'location_id' | 'due_at' | 'price' | 'currency' | 'status' | 'notes'>;
+
+export interface PatientFile {
+  id: string;
+  patient_id: string;
+  visit_id: string | null;
+  path: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number | null;
+  created_at: string;
+}

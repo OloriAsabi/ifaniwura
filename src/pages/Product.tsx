@@ -225,6 +225,12 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }: FormPr
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // A delivery: the price can be per unit or for the lot, plus tax and delivery,
+  // which are spread over every unit to give the true (landed) cost.
+  const isDelivery = kind === 'receive';
+  const [priceIs, setPriceIs] = useState<'each' | 'total'>('each');
+  const [tax, setTax] = useState('');
+  const [delivery, setDelivery] = useState('');
 
   const pickStore = (id: string) => {
     setLoc(id);
@@ -237,6 +243,10 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }: FormPr
   const here = loc ? product.perStore[loc] ?? 0 : 0;
   const after = here + sign * (n || 0);
   const priced = kind !== 'adjust' && kind !== 'damage';
+  const goods = price === '' ? null : Number(price) * (isDelivery && priceIs === 'total' ? 1 : n || 0);
+  const extras = isDelivery ? (Number(tax) || 0) + (Number(delivery) || 0) : 0;
+  const landedTotal = goods === null ? (extras ? extras : null) : goods + extras;
+  const unitCost = isDelivery ? (landedTotal !== null && n > 0 ? Math.round((landedTotal / n) * 100) / 100 : null) : (price !== '' ? Number(price) : null);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -252,8 +262,9 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }: FormPr
         location_id: loc,
         kind,
         quantity: sign * n,
-        unit_price: priced && price !== '' ? Number(price) : null,
-        note: note.trim(),
+        unit_price: priced ? unitCost : null,
+        // Keep the sums with the delivery, so the cost can be checked later.
+        note: [note.trim(), isDelivery && extras ? `${goods !== null ? `goods ${money(goods, cur)}` : ''}${Number(tax) ? `, tax ${money(Number(tax), cur)}` : ''}${Number(delivery) ? `, delivery ${money(Number(delivery), cur)}` : ''}`.replace(/^, /, '') : ''].filter(Boolean).join(' · '),
       });
       onSaved(`${k.label} at ${location.name}: ${qty(n, product)} of ${product.name}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
@@ -273,17 +284,40 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }: FormPr
         <label>Quantity ({product.unit})
           <input type="number" inputMode={whole ? 'numeric' : 'decimal'} min={whole ? 1 : 0} step={whole ? 1 : 'any'} required autoFocus value={qtyText} onChange={(e) => setQty(e.target.value)} />
         </label>
-        {priced && (
-          <label>{kind === 'receive' || kind === 'opening' ? `Cost per unit (${symbol(cur)})` : `Price per unit (${symbol(cur)})`}
+        {priced && !isDelivery && (
+          <label>{kind === 'opening' ? `Cost per unit (${symbol(cur)})` : `Price per unit (${symbol(cur)})`}
             <input type="number" inputMode="decimal" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
           </label>
         )}
+        {isDelivery && (
+          <label>Price paid ({symbol(cur)})
+            <span className="money-in">
+              <select value={priceIs} aria-label="Price is" onChange={(e) => {
+                const to = e.target.value as 'each' | 'total';
+                // Keep the same money when switching: each × quantity ⇄ total.
+                if (price !== '' && n > 0) setPrice(String(to === 'total' ? Math.round(Number(price) * n * 100) / 100 : Math.round((Number(price) / n) * 100) / 100));
+                setPriceIs(to);
+              }}>
+                <option value="each">each</option>
+                <option value="total">for all</option>
+              </select>
+              <input type="number" inputMode="decimal" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+            </span>
+          </label>
+        )}
+        {isDelivery && <>
+          <label>Tax / VAT on this purchase ({symbol(cur)}, optional)<input type="number" inputMode="decimal" min="0" step="0.01" value={tax} onChange={(e) => setTax(e.target.value)} /></label>
+          <label>Delivery and other charges ({symbol(cur)}, optional)<input type="number" inputMode="decimal" min="0" step="0.01" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></label>
+        </>}
       </div>
+      {isDelivery && landedTotal !== null && n > 0 && (
+        <p className="landed">Total cost {money(landedTotal, cur)} ÷ {qty(n, product)} = <b>{money(unitCost ?? 0, cur)} per {product.unit}</b>{extras ? ' including tax and delivery' : ''}.</p>
+      )}
       <label>{kind === 'adjust' ? 'Reason (required)' : 'Note (optional)'}
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'receive' ? 'Supplier, invoice no.' : kind === 'sale' ? 'Customer, receipt no.' : ''} />
       </label>
       {location && <p className="muted">Stock at {location.name} after this: <b className={after < 0 ? 'neg' : ''}>{qty(after, product)}</b></p>}
-      {(kind === 'receive' || kind === 'opening') && <p className="muted small">The cost you enter updates the average cost of {product.name}. Leave it empty if you don't know it.</p>}
+      {(kind === 'receive' || kind === 'opening') && <p className="muted small">This cost updates the average cost of {product.name}{isDelivery ? ', and shows in Profit → Purchases' : ''}. Leave it empty if you don't know it.{isDelivery ? ' Don’t also record this tax or delivery as an expense, or it counts twice.' : ''}</p>}
       {err && <p className="error">{err}</p>}
       <div className="actions">
         <button disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>

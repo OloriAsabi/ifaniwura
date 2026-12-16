@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import type {
   AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
-  FeedbackFields, Patient, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
+  FeedbackFields, Patient, PatientFile, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -123,15 +123,16 @@ export const loadPatients = async () => unwrap<Patient[]>(await supabase
   .from('patients').select('*').order('full_name'));
 
 export const loadPatient = async (id: string) => {
-  const [p, v, t, f] = await Promise.all([
+  const [p, v, t, f, files] = await Promise.all([
     supabase.from('patients').select('*').eq('id', id).maybeSingle(),
     supabase.from('patient_visits').select('*, profiles(full_name)').eq('patient_id', id)
       .order('visit_date', { ascending: false }).order('created_at', { ascending: false }),
     supabase.from('patient_treatments').select('*, profiles(full_name)').eq('patient_id', id)
       .order('visit_date', { ascending: false }).order('created_at', { ascending: false }),
     supabase.from('patient_feedback').select('*').eq('patient_id', id).order('submitted_on', { ascending: false }),
+    supabase.from('patient_files').select('*').eq('patient_id', id).order('created_at'),
   ]);
-  return { patient: unwrap<Patient | null>(p), visits: unwrap<PatientVisit[]>(v), treatments: unwrap<PatientTreatment[]>(t), feedback: unwrap<PatientFeedback[]>(f) };
+  return { patient: unwrap<Patient | null>(p), visits: unwrap<PatientVisit[]>(v), treatments: unwrap<PatientTreatment[]>(t), feedback: unwrap<PatientFeedback[]>(f), files: unwrap<PatientFile[]>(files) };
 };
 
 // Opening a record is written to the access log.
@@ -142,13 +143,28 @@ export const savePatient = async (fields: PatientFields, id?: string) => id
   ? unwrap<Patient>(await supabase.from('patients').update(fields).eq('id', id).select().single())
   : unwrap<Patient>(await supabase.from('patients').insert(fields).select().single());
 
-export const deletePatient = async (id: string) => unwrap<null>(await supabase.from('patients').delete().eq('id', id));
+// Deleting a record also deletes its files from storage, so none are left behind.
+async function removeStoredFiles(match: { patient_id?: string; visit_id?: string }) {
+  let q = supabase.from('patient_files').select('path');
+  if (match.patient_id) q = q.eq('patient_id', match.patient_id);
+  if (match.visit_id) q = q.eq('visit_id', match.visit_id);
+  const paths = unwrap<{ path: string }[]>(await q).map((f) => f.path);
+  if (paths.length) unwrap(await supabase.storage.from(PATIENT_FILES).remove(paths));
+}
+
+export const deletePatient = async (id: string) => {
+  await removeStoredFiles({ patient_id: id });
+  return unwrap<null>(await supabase.from('patients').delete().eq('id', id));
+};
 
 export const saveVisit = async (patientId: string, fields: VisitFields, id?: string) => id
   ? unwrap<PatientVisit>(await supabase.from('patient_visits').update(fields).eq('id', id).select().single())
   : unwrap<PatientVisit>(await supabase.from('patient_visits').insert({ ...fields, patient_id: patientId }).select().single());
 
-export const deleteVisit = async (id: string) => unwrap<null>(await supabase.from('patient_visits').delete().eq('id', id));
+export const deleteVisit = async (id: string) => {
+  await removeStoredFiles({ visit_id: id });
+  return unwrap<null>(await supabase.from('patient_visits').delete().eq('id', id));
+};
 
 // Imported form responses: a visit whose source_ref is already stored is skipped.
 export const importVisits = async (rows: (VisitFields & { patient_id: string; source_ref: string })[]) =>
@@ -246,3 +262,35 @@ export const deleteRequestPayment = async (id: string) => unwrap<null>(await sup
 export const loadRequestIncome = async (from: Date, to: Date) => unwrap<RequestPayment[]>(await supabase
   .from('request_payments').select('id, amount, paid_on, fx_rate, special_requests(location_id, currency)')
   .gte('paid_on', day(from)).lt('paid_on', day(to)));
+
+// ── Patient files (private) ──
+const PATIENT_FILES = 'patient-files';
+const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'];
+
+export async function uploadPatientFile(patientId: string, visitId: string | null, file: File): Promise<void> {
+  if (!ALLOWED.includes(file.type)) throw new Error(`${file.name}: only photos (JPEG, PNG, WebP, HEIC) and PDFs can be attached.`);
+  // Large phone photos are reduced to 2000px, still sharp enough to read a lab sheet.
+  const body: Blob = file.type.startsWith('image/') && file.type !== 'image/heic' && file.size > 1_500_000 ? await shrink(file, 2000) : file;
+  const type = body === file ? file.type : 'image/jpeg';
+  if (body.size > 10 * 1024 * 1024) throw new Error(`${file.name} is larger than 10 MB.`);
+  const ext = type === 'application/pdf' ? 'pdf' : type.split('/')[1].replace('jpeg', 'jpg');
+  const path = `${patientId}/${crypto.randomUUID()}.${ext}`;
+  unwrap(await supabase.storage.from(PATIENT_FILES).upload(path, body, { contentType: type }));
+  const { error } = await supabase.from('patient_files').insert({ patient_id: patientId, visit_id: visitId, path, name: file.name, mime_type: type, size_bytes: body.size });
+  if (error) { await supabase.storage.from(PATIENT_FILES).remove([path]); throw error; }
+}
+
+// A link that works for two minutes, and the opening goes in the access log.
+export async function patientFileUrl(f: PatientFile): Promise<string> {
+  const [{ data, error }] = await Promise.all([
+    supabase.storage.from(PATIENT_FILES).createSignedUrl(f.path, 120),
+    supabase.rpc('log_file_open', { p_file: f.id }),
+  ]);
+  if (error || !data) throw error ?? new Error('Could not open the file');
+  return data.signedUrl;
+}
+
+export async function deletePatientFile(f: PatientFile): Promise<void> {
+  unwrap(await supabase.storage.from(PATIENT_FILES).remove([f.path]));
+  unwrap(await supabase.from('patient_files').delete().eq('id', f.id));
+}

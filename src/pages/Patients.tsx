@@ -6,6 +6,7 @@ import { importFeedback, importPatients, importTreatments, importVisits, loadPat
 import { dateTime, friendlyError, num } from '../format';
 import type { PageProps, Patient, PatientFields, PatientLogEntry, PatientTreatment } from '../types';
 import { PatientForm, BLANK_PATIENT, PRIVACY } from './Patient';
+import { REGISTRATION_FORM, registrationMessage } from '../clinic';
 
 
 export default function Patients({ isOwner, notify, storeId }: PageProps) {
@@ -36,11 +37,19 @@ export default function Patients({ isOwner, notify, storeId }: PageProps) {
         </div>
       </div>
       <p className="privacy">{PRIVACY}</p>
+      <details className="card form-link">
+        <summary>Patient filling in the form themselves?</summary>
+        <p className="small">Staff can register patients here directly. If a patient prefers to fill in the Google Form on their own phone, send them the link, then import the responses under <b>Import from Google Forms</b>.</p>
+        <div className="actions">
+          <a className="button ghost" href={`https://wa.me/?text=${encodeURIComponent(registrationMessage())}`} target="_blank" rel="noreferrer noopener">Send registration form on WhatsApp</a>
+          <button type="button" className="ghost" onClick={async () => { try { await navigator.clipboard.writeText(REGISTRATION_FORM); notify('Registration form link copied'); } catch { notify('Could not copy the link'); } }}>Copy form link</button>
+        </div>
+      </details>
 
       {mode === 'new' && (
         <PatientForm initial={{ ...BLANK_PATIENT, patient_no: nextPatientNo(patients ?? []), location_id: storeId || null }} onDone={(saved) => {
           setMode('');
-          if (saved) { notify(`Registered ${saved.full_name}`); navigate(`/patients/${saved.id}`); }
+          if (saved) { notify(`Registered ${saved.full_name}. Now the health record.`); navigate(`/patients/${saved.id}?new=1`); }
         }} />
       )}
       {mode === 'import' && <Import existing={patients ?? []} storeId={storeId} onDone={async (msg) => { setMode(''); notify(msg); await load(); }} />}

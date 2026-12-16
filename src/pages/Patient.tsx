@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { deleteFeedback, deletePatient, deleteTreatment, deleteVisit, loadPatient, logPatientView, savePatient, saveTreatment, saveVisit } from '../data';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { deleteFeedback, deletePatient, deletePatientFile, deleteTreatment, deleteVisit, patientFileUrl, uploadPatientFile, loadPatient, logPatientView, savePatient, saveTreatment, saveVisit } from '../data';
 import { dateTime, friendlyError } from '../format';
 import { feedbackLink, waNumber, whatsappFeedback } from '../clinic';
-import type { PageProps, Patient as PatientRow, PatientFeedback, PatientFields, PatientTreatment, PatientVisit, TreatmentFields, VisitFields } from '../types';
+import type { PageProps, Patient as PatientRow, PatientFeedback, PatientFields, PatientFile, PatientTreatment, PatientVisit, TreatmentFields, VisitFields } from '../types';
 
 export const PRIVACY = 'Patient records are private health information. Open them only to care for the patient, and do not copy, photograph or share them. Every record you open or change is logged.';
 
@@ -38,6 +38,8 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const [visits, setVisits] = useState<PatientVisit[]>([]);
   const [treatments, setTreatments] = useState<PatientTreatment[]>([]);
   const [feedback, setFeedback] = useState<PatientFeedback[]>([]);
+  const [files, setFiles] = useState<PatientFile[]>([]);
+  const [params, setParams] = useSearchParams();
   const [treatmentEdit, setTreatmentEdit] = useState<PatientTreatment | null>(null);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState<'' | 'details' | 'visit' | 'treatment'>('');
@@ -45,13 +47,15 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const logged = useRef('');
 
   const load = async () => {
-    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); setTreatments(r.treatments); setFeedback(r.feedback); }
+    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); setTreatments(r.treatments); setFeedback(r.feedback); setFiles(r.files); }
     catch (e) { setErr(friendlyError(e)); setPatient(null); }
   };
   useEffect(() => {
     setPatient(undefined); load();
     // Opening a record goes in the access log, once per visit to the page.
     if (logged.current !== id) { logged.current = id; logPatientView(id).catch(() => {}); }
+    // Just registered: go straight on to the health record, as on the paper form.
+    if (params.get('new')) { setVisitEdit(null); setEditing('visit'); setParams({}, { replace: true }); }
   }, [id]);
 
   if (patient === undefined) return <p className="muted">Loading…</p>;
@@ -191,7 +195,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
         {editing !== 'visit' && <button onClick={() => { setVisitEdit(null); setEditing('visit'); }}>Add a visit</button>}
       </div>
       {editing === 'visit' && (
-        <VisitForm patientId={patient.id} visit={visitEdit} onDone={async (msg) => { setEditing(''); setVisitEdit(null); if (msg) { notify(msg); await load(); } }} />
+        <VisitForm patientId={patient.id} visit={visitEdit} first={visits.length === 0} onDone={async (msg) => { setEditing(''); setVisitEdit(null); if (msg) { notify(msg); await load(); } }} />
       )}
       {visits.length === 0 ? <p className="muted">No visits recorded yet.</p> : visits.map((v) => (
         <article key={v.id} className="card visit">
@@ -219,6 +223,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
             <Fact label="Laboratory">{v.lab_name}</Fact>
             <Fact label="Notes" wide>{v.notes}</Fact>
           </dl>
+          <VisitFiles patientId={patient.id} visitId={v.id} files={files.filter((f) => f.visit_id === v.id)} isOwner={isOwner} notify={notify} onChange={load} />
           <p className="muted small">Recorded {dateTime(v.created_at)}{v.profiles?.full_name ? ` by ${v.profiles.full_name}` : ''}{v.source_ref ? ' · from the Google Form' : ''}</p>
         </article>
       ))}
@@ -284,6 +289,7 @@ export function PatientForm({ id, initial, onDone }: { id?: string; initial: Pat
   return (
     <form className="card sheet" onSubmit={save}>
       <h2>{id ? 'Edit patient details' : 'Register a patient'}</h2>
+      <p className="muted small">Only the full name is required. Fill in what you know; you can add the rest later.{id ? '' : ' Symptoms, vital signs, lab tests and results come next, on the first visit.'}</p>
       <label className="check"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> The patient consents to the clinic collecting and storing their health information for treatment purposes.</label>
       <div className="grid2">
         <label>Full name<input value={f.full_name} onChange={set('full_name')} required autoFocus={!id} /></label>
@@ -318,7 +324,8 @@ export function PatientForm({ id, initial, onDone }: { id?: string; initial: Pat
   );
 }
 
-function VisitForm({ patientId, visit, onDone }: { patientId: string; visit: PatientVisit | null; onDone: (msg?: string) => void }) {
+function VisitForm({ patientId, visit, first, onDone }: { patientId: string; visit: PatientVisit | null; first?: boolean; onDone: (msg?: string) => void }) {
+  const [attach, setAttach] = useState<File[]>([]);
   const [f, setF] = useState<VisitFields>(() => {
     if (!visit) return { ...BLANK_VISIT, visit_date: today() };
     const { id: _i, patient_id: _p, created_at: _c, profiles: _pr, source_ref: _s, ...fields } = visit;
@@ -333,14 +340,16 @@ function VisitForm({ patientId, visit, onDone }: { patientId: string; visit: Pat
     setBusy(true); setErr('');
     const clean = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) as VisitFields;
     try {
-      await saveVisit(patientId, { ...clean, visit_date: clean.visit_date || today(), lab_date: clean.lab_date || null }, visit?.id);
-      onDone(visit ? 'Visit updated' : 'Visit added');
+      const saved = await saveVisit(patientId, { ...clean, visit_date: clean.visit_date || today(), lab_date: clean.lab_date || null }, visit?.id);
+      for (const file of attach) await uploadPatientFile(patientId, saved.id, file);
+      onDone(`${visit ? 'Visit updated' : 'Visit added'}${attach.length ? ` with ${attach.length} file${attach.length > 1 ? 's' : ''}` : ''}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
   };
 
   return (
     <form className="card sheet" onSubmit={save}>
-      <h2>{visit ? 'Edit visit' : 'New visit'}</h2>
+      <h2>{visit ? 'Edit visit' : first ? 'Health record (first visit)' : 'New visit'}</h2>
+      <p className="muted small">Every field here is optional.</p>
       <div className="grid2">
         <label>Date<input type="date" value={f.visit_date} onChange={set('visit_date')} /></label>
         <label>Weight (kg)<input inputMode="decimal" value={f.weight_kg} onChange={set('weight_kg')} /></label>
@@ -370,6 +379,17 @@ function VisitForm({ patientId, visit, onDone }: { patientId: string; visit: Pat
           <label className="span2">Lab test results<textarea value={f.lab_results} onChange={set('lab_results')} /></label>
         </>}
         <label className="span2">Additional notes<textarea value={f.notes} onChange={set('notes')} /></label>
+        <div className="span2">
+          <label className="file">Attach lab results or images
+            <input type="file" multiple accept="image/*,application/pdf" onChange={(e) => { const picked = [...(e.target.files ?? [])]; e.target.value = ''; setAttach([...attach, ...picked]); }} />
+          </label>
+          {attach.length > 0 && (
+            <ul className="chips files-picked">{attach.map((a, i) => (
+              <li key={i}>{a.name} <button type="button" className="link" aria-label={`Remove ${a.name}`} onClick={() => setAttach(attach.filter((_, j) => j !== i))}>✕</button></li>
+            ))}</ul>
+          )}
+          <p className="muted small">Photos or PDFs, up to 10 MB each. Kept private: only you and staff allowed to see patients can open them.</p>
+        </div>
       </div>
       {err && <p className="error">{err}</p>}
       <div className="actions">
@@ -455,5 +475,46 @@ function TreatmentForm({ patientId, treatment, onDone }: { patientId: string; tr
         <button type="button" className="ghost" onClick={() => onDone()}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+// A visit's lab results and images: open through a short-lived private link.
+function VisitFiles({ patientId, visitId, files, isOwner, notify, onChange }: {
+  patientId: string; visitId: string; files: PatientFile[]; isOwner: boolean; notify: (m: string) => void; onChange: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const open = async (f: PatientFile) => {
+    // Open the tab now (a tab opened after waiting is blocked), then point it at the file.
+    const tab = window.open('', '_blank');
+    try { const url = await patientFileUrl(f); if (tab) tab.location.href = url; else window.location.href = url; }
+    catch (e) { tab?.close(); notify(friendlyError(e)); }
+  };
+  const add = async (list: File[]) => {
+    setBusy(true);
+    try { for (const file of list) await uploadPatientFile(patientId, visitId, file); notify(`Attached ${list.length} file${list.length > 1 ? 's' : ''}`); await onChange(); }
+    catch (e) { notify(friendlyError(e)); }
+    setBusy(false);
+  };
+  const remove = async (f: PatientFile) => {
+    if (!window.confirm(`Delete ${f.name || 'this file'} for good?`)) return;
+    try { await deletePatientFile(f); notify('File deleted'); await onChange(); } catch (e) { notify(friendlyError(e)); }
+  };
+  return (
+    <div className="visit-files">
+      <h4>Lab results &amp; images</h4>
+      {files.length > 0 && (
+        <ul className="file-list">
+          {files.map((f) => (
+            <li key={f.id}>
+              <button type="button" className="link" onClick={() => open(f)}>{f.mime_type === 'application/pdf' ? '📄' : '🖼'} {f.name || 'File'}</button>
+              {isOwner && <button type="button" className="ghost small" onClick={() => remove(f)}>Delete</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <label className="file small">{busy ? 'Uploading…' : 'Attach file'}
+        <input type="file" multiple accept="image/*,application/pdf" disabled={busy} onChange={(e) => { const list = [...(e.target.files ?? [])]; e.target.value = ''; if (list.length) add(list); }} />
+      </label>
+    </div>
   );
 }
