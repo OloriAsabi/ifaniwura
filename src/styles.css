@@ -161,3 +161,29 @@ ol { padding-left: 20px; }
   .stats > * { padding: 12px 14px; }
   .store-counts b { font-size: 26px; }
 }
+
+/* Making and profit */
+h3 { font-size: 16px; margin: 20px 0 8px; }
+.recipe { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
+.recipe-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 7em auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+@media (max-width: 520px) { .recipe-line { grid-template-columns: 1fr 1fr; } .recipe-line span { text-align: left; } }
+tr.total td { border-bottom: 0; }
+tr.short td { background: var(--alarm-bg); }
+.cost-line { background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 10px; padding: 10px 14px; }
+.stats .net.good { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.stats .net.good b { color: var(--accent); }
+.stats .net.hot { background: var(--alarm-bg); border-color: var(--alarm); }
+.stats .net.hot b { color: var(--alarm); }
+.warn { border-color: var(--alarm); background: var(--alarm-bg); }
+.warn ul { margin: 0; padding-left: 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips span { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+.money-in { display: flex; gap: 6px; align-items: center; }
+.money-in select { width: 5em; flex: none; }
+.money-in .pre { font-weight: 600; }
+.rate-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.rate-row .money-in { width: 12em; }
+details.explain summary { cursor: pointer; font-weight: 600; }
+details.explain ul { margin-bottom: 0; }
+.stats.figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.stats.figures b { font-size: clamp(20px, 2.3vw, 26px); overflow-wrap: anywhere; }

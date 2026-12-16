@@ -86,3 +86,36 @@ npm run test:db        # checks every access rule against a real Postgres (PGlit
 ```
 
 `supabase/schema.sql` can be run again safely after changes.
+
+## Making products, costs and profit
+
+**Materials.** Add the things you make products from (fabric, beads, thread,
+oils, packaging) under Products with the type **Material**, in their own unit
+(m, kg, litre, pcs). They are counted per store like products, can be part-used
+(12.5 m), and warn when low.
+
+**Recipes.** On each product you make, list the materials one item uses
+(Edit product → Materials for one item). The owner sets recipes.
+
+**Making a batch.** On the product's page, **Make a batch**: choose the store,
+how many were made, and the labour and other costs for the batch. The
+materials are taken out of that store's stock, the finished items added, and
+the cost of each item worked out: (materials at their average cost + labour +
+other) ÷ quantity. Staff can record batches at their own store.
+
+**Costs keep themselves up to date.** An item's cost is the average of what you
+paid: each delivery received at a price, and each batch made, is blended in.
+Every sale saves the cost and exchange rate of its day, so later price changes
+never rewrite past profit.
+
+**Profit tab (owner only).** For any period and store: sales, cost of what was
+sold, gross profit and margin, damaged/lost stock, overheads, and net profit;
+broken down by store and by product, with a CSV download.
+
+**Overheads.** Add rent, salaries, power, transport and other running costs on
+the Profit tab, for one store or the whole company, in ₦ or £. Staff cannot see
+them. Don't add a cost as an overhead that you already entered as labour on a
+batch, or it counts twice.
+
+**Exchange rate.** Set £1 = ₦… on the Profit tab and update it when it moves.
+UK sales and £ expenses are converted at the rate on the day they were recorded.

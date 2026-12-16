@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { go } from '../route';
-import { loadMovements, recordMovement, sendTransfer } from '../data';
-import { KINDS, dateTime, friendlyError, lowStores, money, num, priceFor, symbol } from '../format';
+import { loadMovements, loadProduction, recordMovement, recordProduction, sendTransfer } from '../data';
+import { KINDS, dateTime, friendlyError, kindsFor, lowStores, money, num, pct, priceFor, qty, symbol, wholeOnly } from '../format';
 
 export default function Product({ id, stock, locations, storeId, transfers, refresh, notify, isOwner, profile }) {
   const product = stock?.find((p) => p.id === id);
   const [moves, setMoves] = useState(null);
-  const [form, setForm] = useState(null); // a KINDS key, or 'transfer'
+  const [form, setForm] = useState(null); // a KINDS key, 'transfer' or 'make'
+  const [runs, setRuns] = useState(null);
   const [err, setErr] = useState('');
 
   const loadHistory = useCallback(async () => {
@@ -14,17 +15,28 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
     catch (e) { setErr(friendlyError(e)); }
   }, [id, storeId]);
 
-  useEffect(() => { loadHistory(); }, [loadHistory]);
+  const loadRuns = useCallback(async () => {
+    try { setRuns(await loadProduction(id)); } catch { setRuns([]); }
+  }, [id]);
+
+  useEffect(() => { loadHistory(); loadRuns(); }, [loadHistory, loadRuns]);
 
   if (!stock) return <p className="muted pad">Loading…</p>;
   if (!product) return <p className="pad">Product not found. <a href="#stock">Back to stock</a></p>;
 
   // Stores this person may record at: staff their own, the owner any.
   const workable = isOwner ? locations : locations.filter((l) => l.id === profile.location_id);
-  const kinds = Object.entries(KINDS).filter(([, v]) => !v.system && (v.staff || isOwner));
+  const kinds = kindsFor(product, isOwner);
+  const isMaterial = product.kind === 'material';
   const lows = lowStores(product, locations);
-  const inTransit = transfers.filter((t) => t.product_id === product.id).reduce((n, t) => n + t.quantity, 0);
-  const saved = async (text) => { setForm(null); notify(text); await Promise.all([refresh(), loadHistory()]); };
+  const inTransit = transfers.filter((t) => t.product_id === product.id).reduce((n, t) => n + Number(t.quantity), 0);
+  const saved = async (text) => { setForm(null); notify(text); await Promise.all([refresh(), loadHistory(), loadRuns()]); };
+  const byId = Object.fromEntries(stock.map((p) => [p.id, p]));
+  const recipe = product.recipe.map((r) => ({ ...r, material: byId[r.material_id] })).filter((r) => r.material);
+  const materialCost = recipe.reduce((s, r) => s + r.quantity * Number(r.material.cost_price), 0);
+  const cost = Number(product.cost_price);
+  // Where this material is used.
+  const usedIn = isMaterial ? stock.filter((p) => p.recipe.some((r) => r.material_id === product.id)) : [];
 
   return (
     <>
@@ -32,12 +44,14 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
       <section className="hero card">
         <div>
           <h1>{product.name}</h1>
-          <p className="meta">{product.sku}{product.category ? ` · ${product.category}` : ''}{!product.active ? ' · archived' : ''}</p>
+          <p className="meta">{isMaterial ? 'Material · ' : ''}{product.sku}{product.category ? ` · ${product.category}` : ''}{!product.active ? ' · archived' : ''}</p>
           <dl className="facts">
-            <div><dt>Cost</dt><dd>{money(product.cost_price)}</dd></div>
-            <div><dt>Price (₦)</dt><dd>{money(product.sell_price)}</dd></div>
-            <div><dt>Price (£)</dt><dd>{money(product.sell_price_gbp, 'GBP')}</dd></div>
-            <div><dt>Reorder at</dt><dd>{num(product.reorder_level)} {product.unit}</dd></div>
+            <div><dt>{isMaterial ? `Average cost per ${product.unit}` : 'Average cost'}</dt><dd>{money(cost)}</dd></div>
+            {!isMaterial && <>
+              <div><dt>Price (₦)</dt><dd>{money(product.sell_price)} <small className="muted">{pct(product.sell_price - cost, Number(product.sell_price))} margin</small></dd></div>
+              <div><dt>Price (£)</dt><dd>{money(product.sell_price_gbp, 'GBP')}</dd></div>
+            </>}
+            <div><dt>Reorder at</dt><dd>{qty(product.reorder_level, product)}</dd></div>
           </dl>
         </div>
         <div className="store-counts">
@@ -48,12 +62,13 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
             </div>
           ))}
           <div className="sum"><span>All stores</span><b>{num(product.total)}</b></div>
-          {inTransit > 0 && <p className="transit-note">+ {num(inTransit)} {product.unit} in transit between stores (<a href="#transfers">see transfers</a>)</p>}
+          {inTransit > 0 && <p className="transit-note">+ {qty(inTransit, product)} in transit between stores (<a href="#transfers">see transfers</a>)</p>}
         </div>
       </section>
 
       {product.active && (
         <div className="actions">
+          {!isMaterial && recipe.length > 0 && <button onClick={() => setForm('make')}>Make a batch</button>}
           {kinds.map(([k, v]) => (
             <button key={k} className={k === 'sale' ? '' : 'ghost'} onClick={() => setForm(k)}>{v.verb}</button>
           ))}
@@ -62,10 +77,59 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
         </div>
       )}
 
-      {form === 'transfer' ? (
+      {form === 'make' ? (
+        <MakeForm product={product} recipe={recipe} workable={workable} storeId={storeId} onClose={() => setForm(null)} onSaved={saved} />
+      ) : form === 'transfer' ? (
         <TransferForm product={product} locations={locations} workable={workable} storeId={storeId} onClose={() => setForm(null)} onSaved={saved} />
       ) : form && (
         <MoveForm kind={form} product={product} workable={workable} storeId={storeId} onClose={() => setForm(null)} onSaved={saved} />
+      )}
+
+      {!isMaterial && (
+        <section className="card">
+          <h2>Materials for one {product.unit === 'pcs' ? 'item' : product.unit}</h2>
+          {recipe.length === 0 ? (
+            <p className="muted">No recipe yet. {isOwner
+              ? <>Add the materials one item uses under <button className="link" onClick={() => go('products', product.id)}>Edit product</button>, then use “Make a batch” to turn materials into stock.</>
+              : 'The owner adds it under Products.'}</p>
+          ) : (
+            <table className="stack">
+              <thead><tr><th>Material</th><th className="r">Uses</th><th className="r">Cost now</th></tr></thead>
+              <tbody>
+                {recipe.map((r) => (
+                  <tr key={r.material_id}>
+                    <td data-l="Material"><a href={`#product/${r.material_id}`}>{r.material.name}</a></td>
+                    <td data-l="Uses" className="r">{qty(r.quantity, r.material)}</td>
+                    <td data-l="Cost now" className="r">{money(r.quantity * Number(r.material.cost_price))}</td>
+                  </tr>
+                ))}
+                <tr className="total"><td data-l="">Materials per item</td><td /><td data-l="Total" className="r"><b>{money(materialCost)}</b></td></tr>
+              </tbody>
+            </table>
+          )}
+          {runs?.length > 0 && <>
+            <h3>Recent batches</h3>
+            <table className="stack">
+              <thead><tr><th>When</th><th>Store</th><th className="r">Made</th><th className="r">Materials</th><th className="r">Labour + other</th><th className="r">Cost each</th><th>By</th></tr></thead>
+              <tbody>
+                {runs.map((r) => (
+                  <tr key={r.id}>
+                    <td data-l="When">{dateTime(r.created_at)}</td>
+                    <td data-l="Store">{r.locations?.name}</td>
+                    <td data-l="Made" className="r">{qty(r.quantity, product)}</td>
+                    <td data-l="Materials" className="r">{money(r.materials_cost)}</td>
+                    <td data-l="Labour + other" className="r">{money(Number(r.labour_cost) + Number(r.other_cost))}</td>
+                    <td data-l="Cost each" className="r"><b>{money(r.unit_cost)}</b></td>
+                    <td data-l="By">{r.profiles?.full_name || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>}
+        </section>
+      )}
+      {isMaterial && usedIn.length > 0 && (
+        <p className="muted">Used in: {usedIn.map((p, i) => <React.Fragment key={p.id}>{i ? ', ' : ''}<a href={`#product/${p.id}`}>{p.name}</a></React.Fragment>)}</p>
       )}
 
       <h2>History{storeId ? ` · ${locations.find((l) => l.id === storeId)?.name ?? ''}` : ''}</h2>
@@ -139,7 +203,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
   // Cost prices are kept in ₦; a UK delivery's cost is left for the person to type.
   const defaultPrice = (c) => (kind === 'receive' || kind === 'opening') ? (c === 'NGN' ? product.cost_price : '')
     : (kind === 'sale' || kind === 'return') ? priceFor(product, c) : '';
-  const [qty, setQty] = useState('');
+  const [qtyText, setQty] = useState('');
   const [direction, setDirection] = useState(-1); // adjust only
   const [price, setPrice] = useState(String(defaultPrice(cur) ?? ''));
   const [note, setNote] = useState('');
@@ -151,7 +215,8 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
     setPrice(String(defaultPrice(workable.find((l) => l.id === id)?.currency ?? 'NGN') ?? ''));
   };
 
-  const n = Math.floor(Number(qty));
+  const n = Number(qtyText);
+  const whole = wholeOnly(product);
   const sign = k.sign || direction;
   const here = loc ? product.perStore[loc] ?? 0 : 0;
   const after = here + sign * (n || 0);
@@ -161,7 +226,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
     e.preventDefault();
     if (busy) return;
     if (!loc) { setErr('Choose a store.'); return; }
-    if (!(n > 0)) { setErr('Enter a whole number above 0.'); return; }
+    if (!(n > 0) || (whole && !Number.isInteger(n))) { setErr(whole ? 'Enter a whole number above 0.' : 'Enter an amount above 0.'); return; }
     if (kind === 'adjust' && !note.trim()) { setErr('Say why the count is being corrected.'); return; }
     if (after < 0) { setErr(`Only ${num(here)} in stock at ${location.name}.`); return; }
     setBusy(true); setErr('');
@@ -174,7 +239,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
         unit_price: priced && price !== '' ? Number(price) : null,
         note: note.trim(),
       });
-      onSaved(`${k.label} at ${location.name}: ${num(n)} ${product.unit} of ${product.name}`);
+      onSaved(`${k.label} at ${location.name}: ${qty(n, product)} of ${product.name}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
   };
 
@@ -190,7 +255,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
       )}
       <div className="grid2">
         <label>Quantity ({product.unit})
-          <input type="number" inputMode="numeric" min="1" step="1" required autoFocus value={qty} onChange={(e) => setQty(e.target.value)} />
+          <input type="number" inputMode={whole ? 'numeric' : 'decimal'} min={whole ? 1 : 0} step={whole ? 1 : 'any'} required autoFocus value={qtyText} onChange={(e) => setQty(e.target.value)} />
         </label>
         {priced && (
           <label>{kind === 'receive' || kind === 'opening' ? `Cost per unit (${symbol(cur)})` : `Price per unit (${symbol(cur)})`}
@@ -201,7 +266,8 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
       <label>{kind === 'adjust' ? 'Reason (required)' : 'Note (optional)'}
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'receive' ? 'Supplier, invoice no.' : kind === 'sale' ? 'Customer, receipt no.' : ''} />
       </label>
-      {loc && <p className="muted">Stock at {location.name} after this: <b className={after < 0 ? 'neg' : ''}>{num(after)} {product.unit}</b></p>}
+      {loc && <p className="muted">Stock at {location.name} after this: <b className={after < 0 ? 'neg' : ''}>{qty(after, product)}</b></p>}
+      {(kind === 'receive' || kind === 'opening') && <p className="muted small">The cost you enter updates the average cost of {product.name}. Leave it empty if you don't know it.</p>}
       {err && <p className="error">{err}</p>}
       <div className="actions">
         <button disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
@@ -219,7 +285,8 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const n = Math.floor(Number(qty));
+  const n = Number(qty);
+  const whole = wholeOnly(product);
   const available = from ? product.perStore[from] ?? 0 : 0;
   const name = (id) => locations.find((l) => l.id === id)?.name ?? '';
 
@@ -228,7 +295,7 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
     if (busy) return;
     if (!from || !to) { setErr('Choose both stores.'); return; }
     if (from === to) { setErr('Choose two different stores.'); return; }
-    if (!(n > 0)) { setErr('Enter a whole number above 0.'); return; }
+    if (!(n > 0) || (whole && !Number.isInteger(n))) { setErr(whole ? 'Enter a whole number above 0.' : 'Enter an amount above 0.'); return; }
     if (n > available) { setErr(`Only ${num(available)} in stock at ${name(from)}.`); return; }
     setBusy(true); setErr('');
     try {
@@ -246,7 +313,7 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
       </div>
       <div className="grid2">
         <label>Quantity ({product.unit})
-          <input type="number" inputMode="numeric" min="1" step="1" required value={qty} onChange={(e) => setQty(e.target.value)} />
+          <input type="number" inputMode={whole ? 'numeric' : 'decimal'} min={whole ? 1 : 0} step={whole ? 1 : 'any'} required value={qty} onChange={(e) => setQty(e.target.value)} />
         </label>
         <label>Note (optional)
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Courier, waybill no." />
@@ -256,6 +323,89 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
       {err && <p className="error">{err}</p>}
       <div className="actions">
         <button disabled={busy}>{busy ? 'Sending…' : 'Send'}</button>
+        <button type="button" className="ghost" onClick={onClose} disabled={busy}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }) {
+  const [loc, setLoc] = useState(workable.some((l) => l.id === storeId) ? storeId : workable.length === 1 ? workable[0].id : '');
+  const [count, setCount] = useState('');
+  const [labour, setLabour] = useState('');
+  const [other, setOther] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const n = Number(count);
+  const valid = n > 0 && Number.isInteger(n);
+  const location = workable.find((l) => l.id === loc);
+  const lines = recipe.map((r) => {
+    const need = r.quantity * (valid ? n : 1);
+    const have = loc ? r.material.perStore[loc] ?? 0 : 0;
+    return { ...r, need, have, short: valid && need > have + 1e-9 };
+  });
+  const materials = lines.reduce((s, r) => s + r.need * Number(r.material.cost_price), 0);
+  const extra = (Number(labour) || 0) + (Number(other) || 0);
+  const each = valid ? (materials + extra) / n : 0;
+  // How many the store's materials allow.
+  const canMake = loc ? Math.floor(Math.min(...lines.map((r) => r.have / r.quantity)) + 1e-9) : null;
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!loc) { setErr('Choose a store.'); return; }
+    if (!valid) { setErr('Enter how many you made: a whole number above 0.'); return; }
+    if (lines.some((r) => r.short)) { setErr(`Not enough materials at ${location.name} for ${num(n)}.`); return; }
+    if ((Number(labour) || 0) < 0 || (Number(other) || 0) < 0) { setErr('Costs cannot be negative.'); return; }
+    setBusy(true); setErr('');
+    try {
+      await recordProduction({ productId: product.id, locationId: loc, quantity: n, labour: Number(labour) || 0, other: Number(other) || 0, note: note.trim() });
+      onSaved(`Made ${qty(n, product)} of ${product.name} at ${location.name}, ${money(each)} each`);
+    } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+
+  return (
+    <form className="card sheet" onSubmit={save}>
+      <h2>Make a batch</h2>
+      <p className="muted small">The materials are taken out of the store's stock and the finished {product.name} added to it.</p>
+      <StorePicker value={loc} onChange={setLoc} options={workable} />
+      <div className="grid2">
+        <label>How many made ({product.unit})
+          <input type="number" inputMode="numeric" min="1" step="1" required autoFocus value={count} onChange={(e) => setCount(e.target.value)} />
+        </label>
+        <label>Labour for this batch (₦)
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={labour} onChange={(e) => setLabour(e.target.value)} placeholder="Tailor, artisan pay" />
+        </label>
+        <label>Other costs for this batch (₦)
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={other} onChange={(e) => setOther(e.target.value)} placeholder="Dyeing, power, delivery of materials" />
+        </label>
+        <label>Note (optional)
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Batch no., who made it" />
+        </label>
+      </div>
+      {loc && (
+        <table className="stack">
+          <thead><tr><th>Material</th><th className="r">{valid ? 'Needed' : 'Per item'}</th><th className="r">At {location?.name}</th></tr></thead>
+          <tbody>
+            {lines.map((r) => (
+              <tr key={r.material_id} className={r.short ? 'short' : ''}>
+                <td data-l="Material">{r.material.name}</td>
+                <td data-l={valid ? 'Needed' : 'Per item'} className="r">{qty(r.need, r.material)}</td>
+                <td data-l={`At ${location?.name}`} className={`r ${r.short ? 'neg' : ''}`}>{qty(r.have, r.material)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {loc && canMake != null && <p className="muted">Materials at {location.name} are enough for <b>{num(Math.max(canMake, 0))}</b>.</p>}
+      {valid && (
+        <p className="cost-line">Materials {money(materials)} + labour and other {money(extra)} = <b>{money(materials + extra)}</b>, so <b>{money(each)}</b> each.</p>
+      )}
+      {err && <p className="error">{err}</p>}
+      <div className="actions">
+        <button disabled={busy}>{busy ? 'Saving…' : 'Save batch'}</button>
         <button type="button" className="ghost" onClick={onClose} disabled={busy}>Cancel</button>
       </div>
     </form>

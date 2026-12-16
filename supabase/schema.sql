@@ -96,24 +96,111 @@ create trigger profiles_guard
   for each row execute function public.guard_profile_change();
 
 -- ── Products ───────────────────────────────────────────────────────────────
--- cost_price is in Naira so all stock is valued in one currency. Selling
--- prices are kept per currency: Nigerian stores sell in ₦, the UK in £.
+-- Two kinds share this table: a "product" is something you make or buy and
+-- sell; a "material" is something used up to make products (fabric, beads,
+-- oil, packaging). Both are counted the same way, per store.
+--
+-- cost_price is in Naira so all stock is valued in one currency. It is the
+-- average cost of what is on hand, and it updates itself: receiving stock at a
+-- cost, or making a batch, blends the new cost into it. Selling prices are kept
+-- per currency: Nigerian stores sell in ₦, the UK in £.
 create table if not exists public.products (
   id             uuid primary key default gen_random_uuid(),
   sku            text not null unique,
   name           text not null,
   category       text not null default '',
   unit           text not null default 'pcs',
-  cost_price     numeric(14, 2) not null default 0 check (cost_price >= 0),
+  kind           text not null default 'product' check (kind in ('product', 'material')),
+  cost_price     numeric(14, 4) not null default 0 check (cost_price >= 0),
   sell_price     numeric(14, 2) not null default 0 check (sell_price >= 0),
   sell_price_gbp numeric(14, 2) not null default 0 check (sell_price_gbp >= 0),
-  reorder_level  integer not null default 0 check (reorder_level >= 0),
+  reorder_level  numeric(14, 3) not null default 0 check (reorder_level >= 0),
   active         boolean not null default true,
   created_at     timestamptz not null default now(),
   created_by     uuid references public.profiles (id) default auth.uid()
 );
 
 create index if not exists products_name_idx on public.products (lower(name));
+
+-- ── Exchange rates ─────────────────────────────────────────────────────────
+-- Naira per unit of a foreign currency, set by the owner. Each sale and each
+-- expense keeps the rate of its day, so changing the rate never rewrites past
+-- profit.
+create table if not exists public.exchange_rates (
+  currency     text primary key check (currency in ('GBP', 'USD', 'EUR')),
+  ngn_per_unit numeric(14, 4) not null check (ngn_per_unit > 0),
+  updated_at   timestamptz not null default now(),
+  updated_by   uuid references public.profiles (id) default auth.uid()
+);
+
+create or replace function public.ngn_rate(cur text)
+returns numeric language sql stable security definer set search_path = public as $$
+  select case when cur = 'NGN' then 1::numeric
+              else (select ngn_per_unit from public.exchange_rates where currency = cur) end;
+$$;
+
+-- ── Recipes: the materials one finished item uses ──────────────────────────
+create table if not exists public.product_materials (
+  product_id  uuid not null references public.products (id) on delete cascade,
+  material_id uuid not null references public.products (id) on delete restrict,
+  quantity    numeric(14, 3) not null check (quantity > 0),
+  primary key (product_id, material_id),
+  check (product_id <> material_id)
+);
+
+create or replace function public.guard_recipe_line()
+returns trigger language plpgsql as $$
+begin
+  if (select kind from public.products where id = new.product_id) <> 'product' then
+    raise exception 'Only a product can have a recipe' using errcode = '23514';
+  end if;
+  if (select kind from public.products where id = new.material_id) <> 'material' then
+    raise exception 'A recipe can only use materials' using errcode = '23514';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists recipe_line_guard on public.product_materials;
+create trigger recipe_line_guard
+  before insert or update on public.product_materials
+  for each row execute function public.guard_recipe_line();
+
+-- A product in a recipe cannot quietly become the other kind.
+create or replace function public.guard_product_kind()
+returns trigger language plpgsql as $$
+begin
+  if new.kind is distinct from old.kind and exists (
+    select 1 from public.product_materials where product_id = old.id or material_id = old.id) then
+    raise exception 'Remove % from recipes before changing whether it is a product or a material', old.name
+      using errcode = '23514';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists product_kind_guard on public.products;
+create trigger product_kind_guard
+  before update on public.products
+  for each row execute function public.guard_product_kind();
+
+-- ── Production runs: one batch made at one store ───────────────────────────
+-- What the batch cost: the materials it used (at their average cost), plus the
+-- labour and other costs entered for it. unit_cost becomes the cost of each
+-- item made, so selling one later counts the right cost.
+create table if not exists public.production_runs (
+  id             uuid primary key default gen_random_uuid(),
+  product_id     uuid not null references public.products (id) on delete restrict,
+  location_id    uuid not null references public.locations (id),
+  quantity       numeric(14, 3) not null check (quantity > 0),
+  materials_cost numeric(14, 2) not null check (materials_cost >= 0),
+  labour_cost    numeric(14, 2) not null default 0 check (labour_cost >= 0),
+  other_cost     numeric(14, 2) not null default 0 check (other_cost >= 0),
+  unit_cost      numeric(14, 4) not null check (unit_cost >= 0),
+  note           text not null default '',
+  created_by     uuid not null references public.profiles (id),
+  created_at     timestamptz not null default now()
+);
+
+create index if not exists production_runs_created_idx on public.production_runs (created_at desc);
 
 -- ── Transfers between stores ───────────────────────────────────────────────
 -- Sending takes the stock out of the origin at once; it is added to the
@@ -124,7 +211,7 @@ create table if not exists public.transfers (
   product_id       uuid not null references public.products (id) on delete restrict,
   from_location_id uuid not null references public.locations (id),
   to_location_id   uuid not null references public.locations (id),
-  quantity         integer not null check (quantity > 0),
+  quantity         numeric(14, 3) not null check (quantity > 0),
   status           text not null default 'in_transit' check (status in ('in_transit', 'received', 'cancelled')),
   note             text not null default '',
   sent_by          uuid not null references public.profiles (id),
@@ -138,47 +225,83 @@ create index if not exists transfers_open_idx on public.transfers (status, sent_
 
 -- ── Movements (the ledger) ─────────────────────────────────────────────────
 -- quantity is signed: + adds stock, − removes it. The kind fixes the sign so
--- a "sale" can never add stock by a typo. unit_price is in the store's currency.
+-- a "sale" can never add stock by a typo. unit_price is in the store's currency
+-- (what a customer paid, or what a delivery cost). unit_cost is the ₦ cost of
+-- one unit at that moment and fx_rate the ₦ value of the store's currency that
+-- day; the database fills both in, so profit never depends on today's numbers.
 create table if not exists public.stock_movements (
   id          bigint generated always as identity primary key,
   product_id  uuid not null references public.products (id) on delete restrict,
   location_id uuid not null references public.locations (id),
-  kind        text not null check (kind in ('opening', 'receive', 'sale', 'return', 'damage', 'adjust', 'transfer_out', 'transfer_in')),
-  quantity    integer not null check (quantity <> 0),
+  kind        text not null check (kind in ('opening', 'receive', 'sale', 'return', 'damage', 'adjust', 'transfer_out', 'transfer_in', 'produce', 'consume')),
+  quantity    numeric(14, 3) not null check (quantity <> 0),
   unit_price  numeric(14, 2),
+  unit_cost   numeric(14, 4),
+  fx_rate     numeric(14, 4),
   transfer_id uuid references public.transfers (id),
+  production_id uuid references public.production_runs (id),
   note        text not null default '',
   created_by  uuid not null references public.profiles (id) default auth.uid(),
   created_at  timestamptz not null default now(),
   constraint sign_matches_kind check (
-    (kind in ('opening', 'receive', 'return', 'transfer_in') and quantity > 0) or
-    (kind in ('sale', 'damage', 'transfer_out') and quantity < 0) or
+    (kind in ('opening', 'receive', 'return', 'transfer_in', 'produce') and quantity > 0) or
+    (kind in ('sale', 'damage', 'transfer_out', 'consume') and quantity < 0) or
     (kind = 'adjust')
   ),
-  constraint transfer_lines_name_transfer check ((kind like 'transfer%') = (transfer_id is not null))
+  constraint transfer_lines_name_transfer check ((kind like 'transfer%') = (transfer_id is not null)),
+  constraint production_lines_name_run check ((kind in ('produce', 'consume')) = (production_id is not null))
 );
 
 create index if not exists movements_product_idx on public.stock_movements (product_id, location_id, created_at desc);
 create index if not exists movements_created_idx on public.stock_movements (created_at desc);
 
--- A store's stock may not go below zero. The product row is locked first, so
--- two staff selling the last item at the same moment cannot both succeed.
+-- Every new ledger line passes through here. It
+--  1. refuses a line at a store the person does not work at;
+--  2. refuses to take a store below zero (the item's row is locked first, so
+--     two staff selling the last one at the same moment cannot both succeed);
+--  3. stamps the line with the item's ₦ cost and the day's exchange rate;
+--  4. for stock coming in at a known cost (a delivery, opening stock, a batch
+--     made), blends that cost into the item's average cost.
+-- It runs with the database's rights so staff can move the average cost, which
+-- they cannot edit by hand.
 create or replace function public.check_stock_not_negative()
-returns trigger language plpgsql as $$
-declare on_hand integer;
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  item     public.products;
+  on_hand  numeric;
+  held     numeric;
+  incoming numeric;
 begin
-  -- Checked here as well as in the access rules so the person is told the real
-  -- reason, not "not enough stock" at a store they cannot use.
   if auth.uid() is not null and not public.can_work_at(new.location_id) then
     raise exception 'You can only record stock at your own store' using errcode = '42501';
   end if;
-  perform 1 from public.products where id = new.product_id for update;
+  select * into item from public.products where id = new.product_id for update;
   select coalesce(sum(quantity), 0) into on_hand
     from public.stock_movements
    where product_id = new.product_id and location_id = new.location_id;
   if on_hand + new.quantity < 0 then
-    raise exception 'Not enough stock at this store: % on hand, tried to remove %', on_hand, -new.quantity
-      using errcode = 'P0001';
+    raise exception 'Not enough stock of % at this store: % % on hand, needs %',
+      item.name, trim_scale(on_hand), item.unit, trim_scale(-new.quantity) using errcode = 'P0001';
+  end if;
+
+  new.fx_rate := public.ngn_rate((select currency from public.locations where id = new.location_id));
+  -- The ₦ cost of what is coming in, when it is known. A batch's cost is set by
+  -- record_production (the only way to write one); a delivery's from its price.
+  incoming := case
+    when new.kind = 'produce' then new.unit_cost
+    when new.kind in ('receive', 'opening') and new.unit_price is not null then new.unit_price * new.fx_rate
+  end;
+  if incoming is null then
+    new.unit_cost := item.cost_price;
+  else
+    new.unit_cost := incoming;
+    -- Everything already owned, in every store and in transit.
+    select coalesce(sum(quantity), 0) into held from public.stock_movements where product_id = item.id;
+    held := greatest(held + coalesce((select sum(quantity) from public.transfers
+                                       where product_id = item.id and status = 'in_transit'), 0), 0);
+    update public.products
+       set cost_price = round((held * item.cost_price + new.quantity * incoming) / (held + new.quantity), 4)
+     where id = item.id;
   end if;
   return new;
 end $$;
@@ -191,7 +314,8 @@ create trigger stock_not_negative
 -- ── Transfer actions ───────────────────────────────────────────────────────
 -- Run as functions so the transfer row and its ledger line are written
 -- together or not at all.
-create or replace function public.send_transfer(p_product uuid, p_from uuid, p_to uuid, p_quantity integer, p_note text default '')
+drop function if exists public.send_transfer(uuid, uuid, uuid, integer, text);
+create or replace function public.send_transfer(p_product uuid, p_from uuid, p_to uuid, p_quantity numeric, p_note text default '')
 returns uuid language plpgsql security definer set search_path = public as $$
 declare t_id uuid;
 begin
@@ -235,14 +359,150 @@ begin
           case when p_receive then 'Received' else 'Transfer cancelled, returned to stock' end, auth.uid());
 end $$;
 
-revoke all on function public.send_transfer(uuid, uuid, uuid, integer, text) from public, anon;
+revoke all on function public.send_transfer(uuid, uuid, uuid, numeric, text) from public, anon;
 revoke all on function public.close_transfer(uuid, boolean) from public, anon;
-grant execute on function public.send_transfer(uuid, uuid, uuid, integer, text) to authenticated;
+grant execute on function public.send_transfer(uuid, uuid, uuid, numeric, text) to authenticated;
 grant execute on function public.close_transfer(uuid, boolean) to authenticated;
+
+-- ── Making a batch ─────────────────────────────────────────────────────────
+-- Takes the recipe's materials out of the store's stock and adds the finished
+-- items, all at once or not at all. Anyone who works at the store may record it.
+create or replace function public.record_production(
+  p_product uuid, p_location uuid, p_quantity numeric,
+  p_labour numeric default 0, p_other numeric default 0, p_note text default '')
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  item   public.products;
+  run_id uuid;
+  mats   numeric;
+  each_  numeric;
+  line   record;
+begin
+  if not public.can_work_at(p_location) then
+    raise exception 'You can only record production at your own store' using errcode = '42501';
+  end if;
+  if p_quantity is null or p_quantity <= 0 then
+    raise exception 'Quantity must be above 0' using errcode = '22023';
+  end if;
+  if coalesce(p_labour, 0) < 0 or coalesce(p_other, 0) < 0 then
+    raise exception 'Costs cannot be negative' using errcode = '22023';
+  end if;
+  select * into item from public.products where id = p_product;
+  if not found or item.kind <> 'product' then
+    raise exception 'Only a finished product can be made' using errcode = '22023';
+  end if;
+  if not item.active then
+    raise exception 'This product is archived' using errcode = '22023';
+  end if;
+
+  select coalesce(sum(round(pm.quantity * p_quantity, 3) * m.cost_price), 0) into mats
+    from public.product_materials pm join public.products m on m.id = pm.material_id
+   where pm.product_id = p_product;
+  each_ := (mats + coalesce(p_labour, 0) + coalesce(p_other, 0)) / p_quantity;
+
+  insert into public.production_runs (product_id, location_id, quantity, materials_cost, labour_cost, other_cost, unit_cost, note, created_by)
+  values (p_product, p_location, p_quantity, round(mats, 2), coalesce(p_labour, 0), coalesce(p_other, 0), round(each_, 4), coalesce(p_note, ''), auth.uid())
+  returning id into run_id;
+
+  for line in
+    select pm.material_id, round(pm.quantity * p_quantity, 3) as need
+      from public.product_materials pm join public.products m on m.id = pm.material_id
+     where pm.product_id = p_product order by m.name
+  loop
+    insert into public.stock_movements (product_id, location_id, kind, quantity, production_id, note, created_by)
+    values (line.material_id, p_location, 'consume', -line.need, run_id,
+            'Used to make ' || trim_scale(p_quantity) || ' ' || item.unit || ' of ' || item.name, auth.uid());
+  end loop;
+
+  insert into public.stock_movements (product_id, location_id, kind, quantity, unit_cost, production_id, note, created_by)
+  values (p_product, p_location, 'produce', p_quantity, round(each_, 4), run_id, coalesce(p_note, ''), auth.uid());
+  return run_id;
+end $$;
+
+-- Replace a product's whole recipe in one step (owner only).
+-- p_lines: [{"material_id": "...", "quantity": 1.5}, ...]
+create or replace function public.set_recipe(p_product uuid, p_lines jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can change a recipe' using errcode = '42501';
+  end if;
+  delete from public.product_materials where product_id = p_product;
+  insert into public.product_materials (product_id, material_id, quantity)
+  select p_product, (l ->> 'material_id')::uuid, (l ->> 'quantity')::numeric
+    from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) l;
+end $$;
+
+-- ── Overheads ──────────────────────────────────────────────────────────────
+-- Running costs that are not part of any one item: rent, salaries, power,
+-- transport. A store, or none for the whole company. Owner only.
+create table if not exists public.expenses (
+  id          uuid primary key default gen_random_uuid(),
+  spent_on    date not null default current_date,
+  category    text not null check (length(trim(category)) > 0),
+  amount      numeric(14, 2) not null check (amount > 0),
+  currency    text not null default 'NGN' check (currency in ('NGN', 'GBP', 'USD', 'EUR')),
+  fx_rate     numeric(14, 4),
+  location_id uuid references public.locations (id),
+  note        text not null default '',
+  created_by  uuid not null references public.profiles (id) default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists expenses_spent_idx on public.expenses (spent_on desc);
+
+create or replace function public.stamp_expense_rate()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'INSERT' or new.currency is distinct from old.currency then
+    new.fx_rate := public.ngn_rate(new.currency);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists expense_rate on public.expenses;
+create trigger expense_rate
+  before insert or update on public.expenses
+  for each row execute function public.stamp_expense_rate();
+
+-- ── Profit ─────────────────────────────────────────────────────────────────
+-- Sales, returns, damage and count corrections in a period, per item and
+-- store, in ₦ at each line's own rate and cost. Owner only.
+--   units:   sold (or lost); a return counts against it
+--   revenue: ₦ taken (a refund counts against it)
+--   cost:    ₦ cost of those units (for damage/corrections, the loss)
+create or replace function public.profit_lines(p_from timestamptz, p_to timestamptz)
+returns table (product_id uuid, location_id uuid, kind text, units numeric,
+               revenue numeric, cost numeric, unpriced bigint, no_rate bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can see profit' using errcode = '42501';
+  end if;
+  return query
+  select m.product_id, m.location_id, m.kind,
+         sum(-m.quantity),
+         sum(-m.quantity * coalesce(m.unit_price, 0) * coalesce(m.fx_rate, public.ngn_rate(l.currency), 0)),
+         sum(-m.quantity * coalesce(m.unit_cost, 0)),
+         count(*) filter (where m.kind = 'sale' and m.unit_price is null),
+         count(*) filter (where m.kind in ('sale', 'return') and m.unit_price is not null
+                            and coalesce(m.fx_rate, public.ngn_rate(l.currency)) is null)
+    from public.stock_movements m join public.locations l on l.id = m.location_id
+   where m.created_at >= p_from and m.created_at < p_to
+     and m.kind in ('sale', 'return', 'damage', 'adjust')
+   group by m.product_id, m.location_id, m.kind;
+end $$;
+
+revoke all on function public.record_production(uuid, uuid, numeric, numeric, numeric, text) from public, anon;
+revoke all on function public.set_recipe(uuid, jsonb) from public, anon;
+revoke all on function public.profit_lines(timestamptz, timestamptz) from public, anon;
+grant execute on function public.record_production(uuid, uuid, numeric, numeric, numeric, text) to authenticated;
+grant execute on function public.set_recipe(uuid, jsonb) to authenticated;
+grant execute on function public.profit_lines(timestamptz, timestamptz) to authenticated;
 
 -- ── Stock on hand, per store ───────────────────────────────────────────────
 create or replace view public.stock_levels with (security_invoker = true) as
-select m.product_id, m.location_id, sum(m.quantity)::integer as on_hand, max(m.created_at) as last_movement_at
+select m.product_id, m.location_id, sum(m.quantity) as on_hand, max(m.created_at) as last_movement_at
 from public.stock_movements m
 group by m.product_id, m.location_id;
 
@@ -257,6 +517,33 @@ alter table public.profiles        enable row level security;
 alter table public.products        enable row level security;
 alter table public.transfers       enable row level security;
 alter table public.stock_movements enable row level security;
+alter table public.exchange_rates    enable row level security;
+alter table public.product_materials enable row level security;
+alter table public.production_runs   enable row level security;
+alter table public.expenses          enable row level security;
+
+drop policy if exists "members read rates" on public.exchange_rates;
+create policy "members read rates" on public.exchange_rates
+  for select to authenticated using (public.is_member());
+
+drop policy if exists "owner manages rates" on public.exchange_rates;
+create policy "owner manages rates" on public.exchange_rates
+  for all to authenticated using (public.is_owner()) with check (public.is_owner());
+
+-- Recipes are changed through set_recipe; everyone reads them to make a batch.
+drop policy if exists "members read recipes" on public.product_materials;
+create policy "members read recipes" on public.product_materials
+  for select to authenticated using (public.is_member());
+
+-- Batches are written only by record_production.
+drop policy if exists "members read production" on public.production_runs;
+create policy "members read production" on public.production_runs
+  for select to authenticated using (public.is_member());
+
+-- Overheads are the owner's alone, to read as well as write.
+drop policy if exists "owner manages expenses" on public.expenses;
+create policy "owner manages expenses" on public.expenses
+  for all to authenticated using (public.is_owner()) with check (public.is_owner());
 
 drop policy if exists "members read locations" on public.locations;
 create policy "members read locations" on public.locations
@@ -306,6 +593,6 @@ create policy "members record movements as themselves" on public.stock_movements
     and public.can_work_at(location_id)
     -- A count correction can hide missing stock, so only the owner makes one.
     and (kind not in ('adjust', 'opening') or public.is_owner())
-    -- Transfer lines are written only by send_transfer / close_transfer.
-    and kind not in ('transfer_out', 'transfer_in')
+    -- Transfer and production lines are written only by their functions.
+    and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume')
   );

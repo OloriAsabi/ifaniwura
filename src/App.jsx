@@ -9,6 +9,7 @@ import Activity from './pages/Activity';
 import Transfers from './pages/Transfers';
 import Products from './pages/Products';
 import Team from './pages/Team';
+import Profit from './pages/Profit';
 import { go, readRoute } from './route';
 
 // An invite or password-reset email lands here with `type=invite|recovery` in
@@ -75,12 +76,15 @@ export default function App() {
   const stock = useMemo(() => {
     if (!data) return null;
     const per = {};
-    for (const l of data.levels) (per[l.product_id] ??= {})[l.location_id] = l.on_hand;
+    for (const l of data.levels) (per[l.product_id] ??= {})[l.location_id] = Number(l.on_hand);
+    const recipeOf = {};
+    for (const r of data.recipes) (recipeOf[r.product_id] ??= []).push({ material_id: r.material_id, quantity: Number(r.quantity) });
     return data.products.map((p) => {
       const perStore = per[p.id] ?? {};
+      const recipe = recipeOf[p.id] ?? [];
       const total = Object.values(perStore).reduce((s, n) => s + n, 0);
       const on_hand = effectiveStore ? perStore[effectiveStore] ?? 0 : total;
-      return { ...p, perStore, total, on_hand, stock_value: on_hand * Number(p.cost_price) };
+      return { ...p, reorder_level: Number(p.reorder_level), perStore, total, on_hand, recipe, stock_value: on_hand * Number(p.cost_price) };
     });
   }, [data, effectiveStore]);
 
@@ -102,13 +106,14 @@ export default function App() {
   const store = locations.find((l) => l.id === effectiveStore) ?? null;
   const inTransit = data?.transfers ?? [];
   const toReceive = inTransit.filter((t) => isOwner || t.to_location_id === profile.location_id).length;
-  const ctx = { stock, locations, store, storeId: effectiveStore, transfers: inTransit, refresh, notify, profile, isOwner };
+  const rates = Object.fromEntries((data?.rates ?? []).map((r) => [r.currency, Number(r.ngn_per_unit)]));
+  const ctx = { stock, rates, locations, store, storeId: effectiveStore, transfers: inTransit, refresh, notify, profile, isOwner };
 
   const tabs = [
     ['stock', 'Stock'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
     ['activity', 'Activity'],
-    ...(isOwner ? [['products', 'Products'], ['team', 'Team']] : []),
+    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] : []),
   ];
   const active = route.page === 'product' ? 'stock' : route.page;
 
@@ -136,6 +141,7 @@ export default function App() {
           : route.page === 'activity' ? <Activity {...ctx} />
           : route.page === 'products' && isOwner ? <Products {...ctx} />
           : route.page === 'team' && isOwner ? <Team {...ctx} />
+          : route.page === 'profit' && isOwner ? <Profit {...ctx} />
           : <Stock {...ctx} />}
       </main>
       {toast && <div className="toast" role="status">{toast}</div>}

@@ -1,9 +1,13 @@
 const fmts = {};
 const fmt = (cur) => (fmts[cur] ??= new Intl.NumberFormat(cur === 'GBP' ? 'en-GB' : 'en-NG', { style: 'currency', currency: cur, maximumFractionDigits: 2 }));
-const count = new Intl.NumberFormat('en-NG');
+const count = new Intl.NumberFormat('en-NG', { maximumFractionDigits: 3 });
 const when = new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
 
 export const money = (n, cur = 'NGN') => fmt(cur).format(Number(n) || 0);
+const wholeFmts = {};
+// Whole naira/pounds, for headline figures where kobo only add width.
+export const moneyWhole = (n, cur = 'NGN') => (wholeFmts[cur] ??= new Intl.NumberFormat(cur === 'GBP' ? 'en-GB' : 'en-NG', { style: 'currency', currency: cur, maximumFractionDigits: 0 })).format(Math.round(Number(n) || 0));
+export const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
 export const symbol = (cur = 'NGN') => (cur === 'GBP' ? '£' : cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '₦');
 export const num = (n) => count.format(Number(n) || 0);
 export const dateTime = (s) => (s ? when.format(new Date(s)) : '—');
@@ -18,7 +22,17 @@ export const KINDS = {
   opening: { label: 'Opening stock', verb: 'Opening stock', sign: 1, staff: false },
   transfer_out: { label: 'Sent to another store', sign: -1, system: true },
   transfer_in: { label: 'Arrived from transfer', sign: 1, system: true },
+  produce: { label: 'Made', sign: 1, system: true },
+  consume: { label: 'Used in production', sign: -1, system: true },
 };
+
+// Materials are bought, used, lost or corrected; never sold to a customer.
+export const kindsFor = (item, isOwner) => Object.entries(KINDS).filter(([k, v]) =>
+  !v.system && (v.staff || isOwner) && !(item.kind === 'material' && (k === 'sale' || k === 'return')));
+
+// Products are counted in whole items; materials (metres, litres) may be part-used.
+export const wholeOnly = (item) => item.kind !== 'material';
+export const qty = (n, item) => `${num(n)} ${item.unit}`;
 
 // Sale price for a store: the UK sells at the £ price, everyone else at ₦.
 export const priceFor = (p, cur) => (cur === 'GBP' ? p.sell_price_gbp : p.sell_price);
@@ -30,7 +44,7 @@ export const lowStores = (p, locations) =>
 
 export function friendlyError(err) {
   const msg = err?.message || String(err || 'Something went wrong');
-  if (/Not enough stock|own store|receiving store|Only the owner|already/i.test(msg)) return msg;
+  if (/Not enough stock|own store|receiving store|Only the owner|already|Only a finished|archived|cannot be negative|recipe|Remove .* from recipes/i.test(msg)) return msg;
   if (/duplicate key.*sku/i.test(msg)) return 'Another product already uses that SKU.';
   if (/row-level security/i.test(msg)) return 'Your account is not allowed to do that here. Ask the owner.';
   if (/Invalid login credentials/i.test(msg)) return 'Wrong email or password.';

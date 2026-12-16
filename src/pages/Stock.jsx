@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { go } from '../route';
-import { lowStores, money, num } from '../format';
+import { lowStores, money, num, qty } from '../format';
 
 export default function Stock({ stock, locations, store, storeId }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
+  const [view, setView] = useState('product');
 
   const viewed = useMemo(() => (store ? [store] : locations), [store, locations]);
-  const active = useMemo(() => (stock ?? []).filter((p) => p.active), [stock]);
+  const allActive = useMemo(() => (stock ?? []).filter((p) => p.active), [stock]);
+  const active = useMemo(() => allActive.filter((p) => p.kind === view), [allActive, view]);
+  const hasMaterials = allActive.some((p) => p.kind === 'material');
+  const lowMaterials = useMemo(() => allActive.filter((p) => p.kind === 'material' && lowStores(p, viewed).length).length, [allActive, viewed]);
   const lowOf = (p) => lowStores(p, viewed);
   const low = useMemo(() => active.filter((p) => lowStores(p, viewed).length), [active, viewed]);
   const categories = useMemo(() => [...new Set(active.map((p) => p.category).filter(Boolean))].sort(), [active]);
@@ -30,9 +34,15 @@ export default function Stock({ stock, locations, store, storeId }) {
   return (
     <>
       <h1 className="page-title">{store ? `${store.name} stock` : 'All stores'}</h1>
+      {hasMaterials && (
+        <div className="seg" role="group" aria-label="Show">
+          <button type="button" className={view === 'product' ? 'on' : ''} onClick={() => setView('product')}>Products</button>
+          <button type="button" className={view === 'material' ? 'on' : ''} onClick={() => setView('material')}>Materials{lowMaterials ? ` · ${num(lowMaterials)} low` : ''}</button>
+        </div>
+      )}
       <section className="stats">
-        <div><b>{num(active.length)}</b><span>Products</span></div>
-        <div><b>{num(totals.units)}</b><span>Units in stock</span></div>
+        <div><b>{num(active.length)}</b><span>{view === 'material' ? 'Materials' : 'Products'}</span></div>
+        {view === 'product' && <div><b>{num(totals.units)}</b><span>Units in stock</span></div>}
         <div><b>{money(totals.value)}</b><span>Stock value at cost</span></div>
         <button className={`stat-alert ${low.length ? 'hot' : ''}`} onClick={() => setLowOnly(!lowOnly)}>
           <b>{num(low.length)}</b><span>{lowOnly ? 'Showing low stock · show all' : 'Low stock · tap to list'}</span>
@@ -74,7 +84,7 @@ export default function Stock({ stock, locations, store, storeId }) {
                   </span>
                   <span className={`qty ${lows.length ? 'low' : ''}`}>
                     {num(p.on_hand)} <small>{p.unit}</small>
-                    {lows.length > 0 && <em>{storeId ? `reorder at ${num(p.reorder_level)}` : `low in ${lows.map((l) => l.name).join(', ')}`}</em>}
+                    {lows.length > 0 && <em>{storeId ? `reorder at ${qty(p.reorder_level, p)}` : `low in ${lows.map((l) => l.name).join(', ')}`}</em>}
                   </span>
                 </button>
               </li>
