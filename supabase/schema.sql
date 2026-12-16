@@ -31,6 +31,9 @@ create table if not exists public.profiles (
   created_at  timestamptz not null default now()
 );
 
+-- Patient records are health data: only the owner and staff the owner allows.
+alter table public.profiles add column if not exists can_see_patients boolean not null default false;
+
 -- Every new login gets a staff profile with no store. Make yourself owner with:
 --   update public.profiles set role = 'owner' where id =
 --     (select id from auth.users where email = 'you@example.com');
@@ -79,7 +82,8 @@ returns trigger language plpgsql as $$
 begin
   -- No app login: the SQL Editor or a service key, i.e. the database admin.
   if auth.uid() is null then return new; end if;
-  if (new.role is distinct from old.role or new.location_id is distinct from old.location_id)
+  if (new.role is distinct from old.role or new.location_id is distinct from old.location_id
+      or new.can_see_patients is distinct from old.can_see_patients)
      and not public.is_owner() then
     raise exception 'Only the owner can change roles and stores' using errcode = '42501';
   end if;
@@ -695,6 +699,170 @@ create policy "members record movements as themselves" on public.stock_movements
     -- (a sale by record_sale, so that every sale has a receipt).
     and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume', 'sale')
   );
+
+-- ── Patients ───────────────────────────────────────────────────────────────
+-- Health records from the clinic's registration form. A patient's lasting
+-- details (who they are, blood group, allergies, history) are kept once; each
+-- consultation is a visit (symptoms, vitals, diagnosis, lab tests). Vital signs
+-- are kept as written ("36.5c", "120/80"), so nothing typed is lost.
+-- Only the owner and staff with can_see_patients may read or write them.
+create or replace function public.can_see_patients()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and (role = 'owner' or (can_see_patients and location_id is not null))
+  );
+$$;
+
+create table if not exists public.patients (
+  id                    uuid primary key default gen_random_uuid(),
+  full_name             text not null check (length(trim(full_name)) > 0),
+  age                   int check (age between 0 and 130),
+  gender                text not null default '',
+  phone                 text not null default '',
+  address               text not null default '',
+  occupation            text not null default '',
+  next_of_kin           text not null default '',
+  genotype              text not null default '',
+  blood_group           text not null default '',
+  allergies             text not null default '',
+  previous_surgeries    text not null default '',
+  family_history        text not null default '',
+  hereditary_conditions text not null default '',
+  consent               boolean not null default false,
+  registered_on         date not null default current_date,
+  location_id           uuid references public.locations (id),
+  created_by            uuid references public.profiles (id) default auth.uid(),
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now()
+);
+
+create index if not exists patients_name_idx on public.patients (lower(full_name));
+
+create table if not exists public.patient_visits (
+  id                  uuid primary key default gen_random_uuid(),
+  patient_id          uuid not null references public.patients (id) on delete cascade,
+  visit_date          date not null default current_date,
+  weight_kg           text not null default '',
+  symptoms            text not null default '',
+  symptom_duration    text not null default '',
+  diagnosis           text not null default '',
+  medications         text not null default '',
+  pregnant            text not null default '',
+  blood_pressure      text not null default '',
+  temperature         text not null default '',
+  blood_sugar         text not null default '',
+  lab_done            boolean,
+  lab_tests           text not null default '',
+  lab_results         text not null default '',
+  lab_date            date,
+  lab_name            text not null default '',
+  notes               text not null default '',
+  -- The Google Form timestamp of an imported response, so importing twice adds nothing.
+  source_ref          text unique,
+  created_by          uuid references public.profiles (id) default auth.uid(),
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+
+create index if not exists patient_visits_patient_idx on public.patient_visits (patient_id, visit_date desc);
+
+create or replace function public.touch_updated_at()
+returns trigger language plpgsql as $$
+begin new.updated_at := now(); return new; end $$;
+
+drop trigger if exists patients_touch on public.patients;
+create trigger patients_touch before update on public.patients
+  for each row execute function public.touch_updated_at();
+drop trigger if exists patient_visits_touch on public.patient_visits;
+create trigger patient_visits_touch before update on public.patient_visits
+  for each row execute function public.touch_updated_at();
+
+-- Who opened, added, changed or deleted which patient's record, and when.
+-- Written only by the functions and triggers below; nobody can edit it.
+create table if not exists public.patient_access_log (
+  id          bigint generated always as identity primary key,
+  patient_id  uuid,
+  patient_name text not null default '',
+  action      text not null check (action in ('viewed', 'added', 'changed', 'deleted', 'visit added', 'visit changed', 'visit deleted')),
+  user_id     uuid references public.profiles (id) on delete set null,
+  at          timestamptz not null default now()
+);
+
+create index if not exists patient_access_log_at_idx on public.patient_access_log (at desc);
+
+create or replace function public.log_patient_view(p_patient uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_see_patients() then
+    raise exception 'Only the owner and staff allowed to see patients can open patient records' using errcode = '42501';
+  end if;
+  insert into public.patient_access_log (patient_id, patient_name, action, user_id)
+  select id, full_name, 'viewed', auth.uid() from public.patients where id = p_patient;
+end $$;
+
+create or replace function public.log_patient_change()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  pid uuid;
+  verb text := case tg_op when 'INSERT' then 'added' when 'UPDATE' then 'changed' else 'deleted' end;
+begin
+  if tg_table_name = 'patients' then
+    insert into public.patient_access_log (patient_id, patient_name, action, user_id)
+    values (coalesce(new.id, old.id), coalesce(new.full_name, old.full_name), verb, auth.uid());
+  else
+    pid := coalesce(new.patient_id, old.patient_id);
+    -- A visit removed with its patient is covered by the patient's own entry.
+    if tg_op = 'DELETE' and not exists (select 1 from public.patients where id = pid) then return old; end if;
+    insert into public.patient_access_log (patient_id, patient_name, action, user_id)
+    select pid, coalesce((select full_name from public.patients where id = pid), ''), 'visit ' || verb, auth.uid();
+  end if;
+  return coalesce(new, old);
+end $$;
+
+drop trigger if exists patients_log on public.patients;
+create trigger patients_log after insert or update or delete on public.patients
+  for each row execute function public.log_patient_change();
+drop trigger if exists patient_visits_log on public.patient_visits;
+create trigger patient_visits_log after insert or update or delete on public.patient_visits
+  for each row execute function public.log_patient_change();
+
+alter table public.patients           enable row level security;
+alter table public.patient_visits     enable row level security;
+alter table public.patient_access_log enable row level security;
+
+drop policy if exists "clinic reads patients" on public.patients;
+create policy "clinic reads patients" on public.patients
+  for select to authenticated using (public.can_see_patients());
+drop policy if exists "clinic adds patients" on public.patients;
+create policy "clinic adds patients" on public.patients
+  for insert to authenticated with check (public.can_see_patients() and created_by = auth.uid());
+drop policy if exists "clinic updates patients" on public.patients;
+create policy "clinic updates patients" on public.patients
+  for update to authenticated using (public.can_see_patients()) with check (public.can_see_patients());
+drop policy if exists "owner deletes patients" on public.patients;
+create policy "owner deletes patients" on public.patients
+  for delete to authenticated using (public.is_owner());
+
+drop policy if exists "clinic reads visits" on public.patient_visits;
+create policy "clinic reads visits" on public.patient_visits
+  for select to authenticated using (public.can_see_patients());
+drop policy if exists "clinic adds visits" on public.patient_visits;
+create policy "clinic adds visits" on public.patient_visits
+  for insert to authenticated with check (public.can_see_patients() and created_by = auth.uid());
+drop policy if exists "clinic updates visits" on public.patient_visits;
+create policy "clinic updates visits" on public.patient_visits
+  for update to authenticated using (public.can_see_patients()) with check (public.can_see_patients());
+drop policy if exists "owner deletes visits" on public.patient_visits;
+create policy "owner deletes visits" on public.patient_visits
+  for delete to authenticated using (public.is_owner());
+
+drop policy if exists "owner reads the patient log" on public.patient_access_log;
+create policy "owner reads the patient log" on public.patient_access_log
+  for select to authenticated using (public.is_owner());
+
+grant execute on function public.log_patient_view(uuid) to authenticated;
 
 -- ── API access ─────────────────────────────────────────────────────────────
 -- Newer Supabase projects no longer expose new tables to the API by default,

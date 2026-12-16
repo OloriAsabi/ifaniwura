@@ -9,7 +9,7 @@ type PeriodKey = 'month' | 'last' | 'quarter' | 'year' | 'custom';
 type Rates = PageProps['rates'];
 interface Tally { id: string; units: number; revenue: number; cost: number }
 
-const CATEGORIES = ['Rent', 'Salaries', 'Electricity / diesel', 'Transport & shipping', 'Marketing', 'Packaging', 'Bank & card fees', 'Repairs', 'Other'];
+const CATEGORIES = ['Rent', 'Salaries', 'Electricity / diesel', 'Transport & shipping', 'Marketing', 'Packaging', 'Supplies', 'Legal fees', 'Design', 'Bank & card fees', 'Repairs', 'Other'];
 
 const startOfMonth = (d: Date, add = 0) => new Date(d.getFullYear(), d.getMonth() + add, 1);
 const isoDay = (d: Date) => d.toLocaleDateString('en-CA');

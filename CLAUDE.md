@@ -13,6 +13,10 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   ledger). Transfers and production go through SECURITY DEFINER functions.
 - Costs: `products.cost_price` is a moving average in ₦, updated by the
   movement insert trigger. Each movement stamps `unit_cost` and `fx_rate`.
+- Patients (health records): `patients` + `patient_visits`, readable only via
+  `can_see_patients()` (owner, or staff with `profiles.can_see_patients`).
+  Every open/change goes to the append-only `patient_access_log`. Google Form
+  CSV import lives in `src/patientImport.ts`. Never commit patient data.
 
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).

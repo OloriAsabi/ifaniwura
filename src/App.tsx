@@ -13,6 +13,8 @@ import Team from './pages/Team';
 import Profit from './pages/Profit';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
+import Patients from './pages/Patients';
+import Patient from './pages/Patient';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary';
 import mark from './logo-mark.png';
@@ -85,6 +87,8 @@ export default function App() {
   }, [profile, refresh]);
 
   const isOwner = profile?.role === 'owner';
+  // Health records: the owner, and staff the owner has allowed under Team.
+  const canSeePatients = isOwner || !!profile?.can_see_patients;
   // Staff always work in their own store; the owner picks one, or all.
   const known = (id: string) => !data || data.locations.some((l) => l.id === id);
   const effectiveStore = isOwner ? (known(storeId) ? storeId : '') : profile?.location_id ?? '';
@@ -141,11 +145,13 @@ export default function App() {
     ['sell', 'Sell'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
     ['activity', 'Activity'],
+    ...(canSeePatients ? [['patients', 'Patients']] as [string, string][] : []),
     ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
   ];
   const section = pathname.split('/')[1] || 'stock';
   const active = section === 'product' ? 'stock' : section === 'receipt' ? 'sell' : section;
   const ownerOnly = (el: JSX.Element) => (isOwner ? el : <Navigate to="/stock" replace />);
+  const clinicOnly = (el: JSX.Element) => (canSeePatients ? el : <Navigate to="/stock" replace />);
 
   return (
     <>
@@ -178,6 +184,8 @@ export default function App() {
             <Route path="/profit" element={ownerOnly(<Profit {...ctx} />)} />
             <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
             <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />
+            <Route path="/patients" element={clinicOnly(<Patients {...ctx} />)} />
+            <Route path="/patients/:id" element={clinicOnly(<Patient {...ctx} />)} />
             <Route path="*" element={<Navigate to="/stock" replace />} />
           </Routes>
         </ErrorBoundary>

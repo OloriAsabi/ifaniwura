@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import type {
   AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
+  Patient, PatientFields, PatientLogEntry, PatientVisit, VisitFields,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -64,7 +65,7 @@ export const saveProduct = async (p: ProductFields) => {
 export const loadTeam = async () =>
   unwrap<Profile[]>(await supabase.from('profiles').select('*').order('created_at'));
 
-export const updateProfile = async (id: string, fields: Partial<Pick<Profile, 'full_name' | 'role' | 'location_id'>>) =>
+export const updateProfile = async (id: string, fields: Partial<Pick<Profile, 'full_name' | 'role' | 'location_id' | 'can_see_patients'>>) =>
   unwrap<null>(await supabase.from('profiles').update(fields).eq('id', id));
 
 export const recordProduction = async ({ productId, locationId, quantity, labour, other, note }: {
@@ -116,3 +117,42 @@ export const saveLetterhead = async (id: string, fields: Letterhead) =>
 export const saveRate = async (currency: Currency, ngnPerUnit: number) => unwrap<null>(await supabase
   .from('exchange_rates')
   .upsert({ currency, ngn_per_unit: ngnPerUnit, updated_at: new Date().toISOString() }, { onConflict: 'currency' }));
+
+// ── Patients ──
+export const loadPatients = async () => unwrap<Patient[]>(await supabase
+  .from('patients').select('*').order('full_name'));
+
+export const loadPatient = async (id: string) => {
+  const [p, v] = await Promise.all([
+    supabase.from('patients').select('*').eq('id', id).maybeSingle(),
+    supabase.from('patient_visits').select('*, profiles(full_name)').eq('patient_id', id)
+      .order('visit_date', { ascending: false }).order('created_at', { ascending: false }),
+  ]);
+  return { patient: unwrap<Patient | null>(p), visits: unwrap<PatientVisit[]>(v) };
+};
+
+// Opening a record is written to the access log.
+export const logPatientView = async (id: string) =>
+  unwrap<null>(await supabase.rpc('log_patient_view', { p_patient: id }));
+
+export const savePatient = async (fields: PatientFields, id?: string) => id
+  ? unwrap<Patient>(await supabase.from('patients').update(fields).eq('id', id).select().single())
+  : unwrap<Patient>(await supabase.from('patients').insert(fields).select().single());
+
+export const deletePatient = async (id: string) => unwrap<null>(await supabase.from('patients').delete().eq('id', id));
+
+export const saveVisit = async (patientId: string, fields: VisitFields, id?: string) => id
+  ? unwrap<PatientVisit>(await supabase.from('patient_visits').update(fields).eq('id', id).select().single())
+  : unwrap<PatientVisit>(await supabase.from('patient_visits').insert({ ...fields, patient_id: patientId }).select().single());
+
+export const deleteVisit = async (id: string) => unwrap<null>(await supabase.from('patient_visits').delete().eq('id', id));
+
+// Imported form responses: a visit whose source_ref is already stored is skipped.
+export const importVisits = async (rows: (VisitFields & { patient_id: string; source_ref: string })[]) =>
+  unwrap<null>(await supabase.from('patient_visits').upsert(rows, { onConflict: 'source_ref', ignoreDuplicates: true }));
+
+export const loadPatientLog = async (limit = 100) => unwrap<PatientLogEntry[]>(await supabase
+  .from('patient_access_log').select('*, profiles(full_name)').order('at', { ascending: false }).limit(limit));
+
+export const importPatients = async (rows: PatientFields[]) =>
+  rows.length ? unwrap<Patient[]>(await supabase.from('patients').insert(rows).select()) : [];

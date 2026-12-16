@@ -1,0 +1,260 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { deletePatient, deleteVisit, loadPatient, logPatientView, savePatient, saveVisit } from '../data';
+import { dateTime, friendlyError } from '../format';
+import type { PageProps, Patient as PatientRow, PatientFields, PatientVisit, VisitFields } from '../types';
+
+export const PRIVACY = 'Patient records are private health information. Open them only to care for the patient, and do not copy, photograph or share them. Every record you open or change is logged.';
+
+const today = () => new Date().toLocaleDateString('en-CA');
+const day = (s: string | null) => (s ? new Date(s).toLocaleDateString() : '—');
+
+export const BLANK_PATIENT: PatientFields = {
+  full_name: '', age: null, gender: '', phone: '', address: '', occupation: '', next_of_kin: '',
+  genotype: '', blood_group: '', allergies: '', previous_surgeries: '', family_history: '', hereditary_conditions: '',
+  consent: false, registered_on: today(), location_id: null,
+};
+const BLANK_VISIT: VisitFields = {
+  visit_date: today(), weight_kg: '', symptoms: '', symptom_duration: '', diagnosis: '', medications: '', pregnant: '',
+  blood_pressure: '', temperature: '', blood_sugar: '', lab_done: null, lab_tests: '', lab_results: '', lab_date: null, lab_name: '', notes: '',
+};
+
+export default function Patient({ isOwner, notify }: PageProps) {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const [patient, setPatient] = useState<PatientRow | null | undefined>(undefined);
+  const [visits, setVisits] = useState<PatientVisit[]>([]);
+  const [err, setErr] = useState('');
+  const [editing, setEditing] = useState<'' | 'details' | 'visit'>('');
+  const [visitEdit, setVisitEdit] = useState<PatientVisit | null>(null);
+  const logged = useRef('');
+
+  const load = async () => {
+    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); }
+    catch (e) { setErr(friendlyError(e)); setPatient(null); }
+  };
+  useEffect(() => {
+    setPatient(undefined); load();
+    // Opening a record goes in the access log, once per visit to the page.
+    if (logged.current !== id) { logged.current = id; logPatientView(id).catch(() => {}); }
+  }, [id]);
+
+  if (patient === undefined) return <p className="muted">Loading…</p>;
+  if (!patient) return <><p><Link to="/patients">← All patients</Link></p><p className="error">{err || 'This patient record was not found.'}</p></>;
+
+  const remove = async () => {
+    if (!window.confirm(`Delete ${patient.full_name} and all their visits for good? This cannot be undone.`)) return;
+    try { await deletePatient(patient.id); notify(`Deleted ${patient.full_name}'s record`); navigate('/patients'); }
+    catch (e) { setErr(friendlyError(e)); }
+  };
+  const removeVisit = async (v: PatientVisit) => {
+    if (!window.confirm(`Delete the visit of ${day(v.visit_date)}? This cannot be undone.`)) return;
+    try { await deleteVisit(v.id); notify('Visit deleted'); await load(); }
+    catch (e) { setErr(friendlyError(e)); }
+  };
+  const alerts = [patient.allergies && !/^(none|no|nil|n\/a)$/i.test(patient.allergies) ? `Allergies: ${patient.allergies}` : ''].filter(Boolean);
+
+  return (
+    <>
+      <p><Link to="/patients">← All patients</Link></p>
+      <p className="privacy">{PRIVACY}</p>
+      {err && <p className="error">{err}</p>}
+
+      {editing === 'details' ? (
+        <PatientForm id={patient.id} initial={patient} onDone={async (saved) => { setEditing(''); if (saved) { notify('Saved'); await load(); } }} />
+      ) : (
+        <section className="card">
+          <div className="head-row">
+            <h1>{patient.full_name}</h1>
+            <div className="actions tight">
+              <button className="ghost small" onClick={() => setEditing('details')}>Edit details</button>
+              {isOwner && <button className="ghost small" onClick={remove}>Delete</button>}
+            </div>
+          </div>
+          <p className="meta">{[patient.age != null ? `${patient.age} years` : '', patient.gender, patient.occupation].filter(Boolean).join(' · ')}</p>
+          {alerts.map((a) => <p key={a}><span className="alert-tag">{a}</span></p>)}
+          <dl className="facts">
+            <Fact label="Phone">{patient.phone}</Fact>
+            <Fact label="Address">{patient.address}</Fact>
+            <Fact label="Next of kin">{patient.next_of_kin}</Fact>
+            <Fact label="Genotype">{patient.genotype}</Fact>
+            <Fact label="Blood group">{patient.blood_group}</Fact>
+            <Fact label="Allergies">{patient.allergies}</Fact>
+            <Fact label="Previous operations">{patient.previous_surgeries}</Fact>
+            <Fact label="Family history">{patient.family_history}</Fact>
+            <Fact label="Hereditary conditions">{patient.hereditary_conditions}</Fact>
+            <Fact label="Registered">{day(patient.registered_on)}</Fact>
+            <Fact label="Consent">{patient.consent ? 'Given' : 'Not recorded'}</Fact>
+          </dl>
+        </section>
+      )}
+
+      <div className="head-row">
+        <h2>Visits</h2>
+        {editing !== 'visit' && <button onClick={() => { setVisitEdit(null); setEditing('visit'); }}>Add a visit</button>}
+      </div>
+      {editing === 'visit' && (
+        <VisitForm patientId={patient.id} visit={visitEdit} onDone={async (msg) => { setEditing(''); setVisitEdit(null); if (msg) { notify(msg); await load(); } }} />
+      )}
+      {visits.length === 0 ? <p className="muted">No visits recorded yet.</p> : visits.map((v) => (
+        <article key={v.id} className="card visit">
+          <div className="head-row">
+            <h3>{day(v.visit_date)}{v.diagnosis ? ` · ${v.diagnosis}` : ''}</h3>
+            <div className="actions tight">
+              <button className="ghost small" onClick={() => { setVisitEdit(v); setEditing('visit'); }}>Edit</button>
+              {isOwner && <button className="ghost small" onClick={() => removeVisit(v)}>Delete</button>}
+            </div>
+          </div>
+          <dl className="facts">
+            <Fact label="Signs and symptoms" wide>{v.symptoms}</Fact>
+            <Fact label="For how long">{v.symptom_duration}</Fact>
+            <Fact label="Diagnosis">{v.diagnosis}</Fact>
+            <Fact label="Medications" wide>{v.medications}</Fact>
+            <Fact label="Weight (kg)">{v.weight_kg}</Fact>
+            <Fact label="Blood pressure">{v.blood_pressure}</Fact>
+            <Fact label="Temperature">{v.temperature}</Fact>
+            <Fact label="Blood sugar">{v.blood_sugar}</Fact>
+            <Fact label="Pregnant or breastfeeding">{v.pregnant}</Fact>
+            <Fact label="Lab test done">{v.lab_done == null ? '' : v.lab_done ? 'Yes' : 'No'}</Fact>
+            <Fact label="Lab tests">{v.lab_tests}</Fact>
+            <Fact label="Lab results" wide>{v.lab_results}</Fact>
+            <Fact label="Lab date">{v.lab_date ? day(v.lab_date) : ''}</Fact>
+            <Fact label="Laboratory">{v.lab_name}</Fact>
+            <Fact label="Notes" wide>{v.notes}</Fact>
+          </dl>
+          <p className="muted small">Recorded {dateTime(v.created_at)}{v.profiles?.full_name ? ` by ${v.profiles.full_name}` : ''}{v.source_ref ? ' · from the Google Form' : ''}</p>
+        </article>
+      ))}
+    </>
+  );
+}
+
+// Empty answers are left out, so a record shows only what was filled in.
+function Fact({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  if (children == null || children === '') return null;
+  return <div className={wide ? 'span2' : ''}><dt>{label}</dt><dd className="clinical">{children}</dd></div>;
+}
+
+type Setter<T> = (k: keyof T) => (e: { target: { value: string } }) => void;
+
+export function PatientForm({ id, initial, onDone }: { id?: string; initial: PatientFields; onDone: (saved?: PatientRow) => void }) {
+  const [f, setF] = useState<PatientFields>({ ...BLANK_PATIENT, ...initial });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set: Setter<PatientFields> = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!f.full_name.trim()) { setErr('Enter the patient’s full name.'); return; }
+    const age = f.age === null || String(f.age).trim() === '' ? null : Number(f.age);
+    if (age !== null && !(Number.isInteger(age) && age >= 0 && age <= 130)) { setErr('Age must be a whole number of years.'); return; }
+    setBusy(true); setErr('');
+    const { full_name, age: _a, gender, phone, address, occupation, next_of_kin, genotype, blood_group, allergies, previous_surgeries, family_history, hereditary_conditions, consent, registered_on, location_id } = f;
+    try {
+      const saved = await savePatient({
+        full_name: full_name.trim(), age, gender: gender.trim(), phone: phone.trim(), address: address.trim(), occupation: occupation.trim(),
+        next_of_kin: next_of_kin.trim(), genotype: genotype.trim(), blood_group: blood_group.trim(), allergies: allergies.trim(),
+        previous_surgeries: previous_surgeries.trim(), family_history: family_history.trim(), hereditary_conditions: hereditary_conditions.trim(),
+        consent, registered_on: registered_on || today(), location_id,
+      }, id);
+      onDone(saved);
+    } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+
+  return (
+    <form className="card sheet" onSubmit={save}>
+      <h2>{id ? 'Edit patient details' : 'Register a patient'}</h2>
+      <label className="check"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> The patient consents to the clinic collecting and storing their health information for treatment purposes.</label>
+      <div className="grid2">
+        <label>Full name<input value={f.full_name} onChange={set('full_name')} required autoFocus={!id} /></label>
+        <label>Date of registration<input type="date" value={f.registered_on} onChange={set('registered_on')} /></label>
+        <label>Age (years)<input type="number" inputMode="numeric" min="0" max="130" value={f.age ?? ''} onChange={(e) => setF({ ...f, age: e.target.value === '' ? null : Number(e.target.value) })} /></label>
+        <label>Gender
+          <select value={f.gender} onChange={set('gender')}>
+            <option value="">—</option><option>Female</option><option>Male</option>
+            {f.gender && !['Female', 'Male'].includes(f.gender) && <option>{f.gender}</option>}
+          </select>
+        </label>
+        <label>Phone number<input type="tel" value={f.phone} onChange={set('phone')} /></label>
+        <label>Occupation<input value={f.occupation} onChange={set('occupation')} /></label>
+        <label className="span2">Home address<input value={f.address} onChange={set('address')} /></label>
+        <label className="span2">Next of kin: name and phone<input value={f.next_of_kin} onChange={set('next_of_kin')} /></label>
+        <label>Genotype<input list="genotypes" value={f.genotype} onChange={set('genotype')} placeholder="AA, AS, SS…" /></label>
+        <label>Blood group<input list="blood-groups" value={f.blood_group} onChange={set('blood_group')} placeholder="O+, A+…" /></label>
+        <label className="span2">Allergies<textarea value={f.allergies} onChange={set('allergies')} placeholder="None known" /></label>
+        <label className="span2">Previous operations / surgeries<textarea value={f.previous_surgeries} onChange={set('previous_surgeries')} /></label>
+        <label>Family history<textarea value={f.family_history} onChange={set('family_history')} /></label>
+        <label>Hereditary conditions<textarea value={f.hereditary_conditions} onChange={set('hereditary_conditions')} /></label>
+      </div>
+      <datalist id="genotypes">{['AA', 'AS', 'AC', 'SS', 'SC', 'Unknown'].map((g) => <option key={g} value={g} />)}</datalist>
+      <datalist id="blood-groups">{['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'Unknown'].map((g) => <option key={g} value={g} />)}</datalist>
+      {err && <p className="error">{err}</p>}
+      <div className="actions">
+        <button disabled={busy}>{busy ? 'Saving…' : id ? 'Save' : 'Register patient'}</button>
+        <button type="button" className="ghost" onClick={() => onDone()}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function VisitForm({ patientId, visit, onDone }: { patientId: string; visit: PatientVisit | null; onDone: (msg?: string) => void }) {
+  const [f, setF] = useState<VisitFields>(() => {
+    if (!visit) return { ...BLANK_VISIT, visit_date: today() };
+    const { id: _i, patient_id: _p, created_at: _c, profiles: _pr, source_ref: _s, ...fields } = visit;
+    return { ...BLANK_VISIT, ...fields };
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set: Setter<VisitFields> = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    const clean = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) as VisitFields;
+    try {
+      await saveVisit(patientId, { ...clean, visit_date: clean.visit_date || today(), lab_date: clean.lab_date || null }, visit?.id);
+      onDone(visit ? 'Visit updated' : 'Visit added');
+    } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+
+  return (
+    <form className="card sheet" onSubmit={save}>
+      <h2>{visit ? 'Edit visit' : 'New visit'}</h2>
+      <div className="grid2">
+        <label>Date<input type="date" value={f.visit_date} onChange={set('visit_date')} /></label>
+        <label>Weight (kg)<input inputMode="decimal" value={f.weight_kg} onChange={set('weight_kg')} /></label>
+        <label className="span2">Signs and symptoms (presenting complaint)<textarea value={f.symptoms} onChange={set('symptoms')} autoFocus={!visit} /></label>
+        <label>Duration of symptoms<input value={f.symptom_duration} onChange={set('symptom_duration')} placeholder="3 days, 2 weeks…" /></label>
+        <label>Diagnosis<input value={f.diagnosis} onChange={set('diagnosis')} /></label>
+        <label className="span2">Current medications (including hospital drugs)<textarea value={f.medications} onChange={set('medications')} /></label>
+        <label>Blood pressure (mmHg)<input value={f.blood_pressure} onChange={set('blood_pressure')} placeholder="120/80" /></label>
+        <label>Temperature (°C)<input value={f.temperature} onChange={set('temperature')} placeholder="36.8" /></label>
+        <label>Blood sugar (mg/dL or mmol/L)<input value={f.blood_sugar} onChange={set('blood_sugar')} /></label>
+        <label>Pregnant or breastfeeding?
+          <select value={f.pregnant} onChange={set('pregnant')}>
+            <option value="">—</option>
+            {['No', 'Pregnant', 'Breastfeeding', 'Not applicable'].map((o) => <option key={o}>{o}</option>)}
+            {f.pregnant && !['No', 'Pregnant', 'Breastfeeding', 'Not applicable'].includes(f.pregnant) && <option>{f.pregnant}</option>}
+          </select>
+        </label>
+        <label>Has a lab test been done?
+          <select value={f.lab_done == null ? '' : f.lab_done ? 'yes' : 'no'} onChange={(e) => setF({ ...f, lab_done: e.target.value === '' ? null : e.target.value === 'yes' })}>
+            <option value="">—</option><option value="yes">Yes</option><option value="no">No</option>
+          </select>
+        </label>
+        {f.lab_done && <>
+          <label>Lab test(s) done<input value={f.lab_tests} onChange={set('lab_tests')} /></label>
+          <label>Date of lab test<input type="date" value={f.lab_date ?? ''} onChange={set('lab_date')} /></label>
+          <label>Laboratory name<input value={f.lab_name} onChange={set('lab_name')} /></label>
+          <label className="span2">Lab test results<textarea value={f.lab_results} onChange={set('lab_results')} /></label>
+        </>}
+        <label className="span2">Additional notes<textarea value={f.notes} onChange={set('notes')} /></label>
+      </div>
+      {err && <p className="error">{err}</p>}
+      <div className="actions">
+        <button disabled={busy}>{busy ? 'Saving…' : visit ? 'Save' : 'Add visit'}</button>
+        <button type="button" className="ghost" onClick={() => onDone()}>Cancel</button>
+      </div>
+    </form>
+  );
+}

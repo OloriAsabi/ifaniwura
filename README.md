@@ -71,6 +71,14 @@ Without this step, invite and password-reset emails send people to `localhost`.
 | Physical count doesn't match | Owner: product → **Adjust count**, with a reason |
 | Today's sales, full history, CSV | **Activity** |
 
+## Patients
+
+The **Patients** tab holds the clinic's registration and health records: details recorded once per patient, then a visit for each consultation (symptoms, vital signs, diagnosis, lab tests).
+
+- Only the owner, and staff you mark **Patients: allowed** under **Team**, can see it.
+- Every record opened, added, changed or deleted is written to the **Access log** (owner only). Nobody can edit the log.
+- **Import from Google Form:** open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Form**. Responses already imported are skipped, so you can import the whole sheet again later. Delete the downloaded file afterwards.
+
 ## Receipts
 
 Every sale gets a receipt numbered per store (LAG-00001, ABU-00001, UK-00001…). It carries the Ifaniwura logo (`src/logo.png`) and each store's letterhead: address, phone, an email/website/RC line and a closing line. The owner sets these under **Team → Receipt letterhead**.

@@ -30,6 +30,7 @@ export interface Profile {
   // 'none': signed in, but no profile row is visible (not on the team).
   role: Role | 'none';
   location_id: string | null;
+  can_see_patients?: boolean;
   created_at?: string;
 }
 
@@ -194,4 +195,62 @@ export interface PageProps {
   notify: (msg: string) => void;
   profile: Profile;
   isOwner: boolean;
+}
+
+// ── Patients (health records; owner and allowed staff only) ──
+export interface Patient {
+  id: string;
+  full_name: string;
+  age: number | null;
+  gender: string;
+  phone: string;
+  address: string;
+  occupation: string;
+  next_of_kin: string;
+  genotype: string;
+  blood_group: string;
+  allergies: string;
+  previous_surgeries: string;
+  family_history: string;
+  hereditary_conditions: string;
+  consent: boolean;
+  registered_on: string;
+  location_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export type PatientFields = Omit<Patient, 'id' | 'created_at' | 'updated_at'>;
+
+export interface PatientVisit {
+  id: string;
+  patient_id: string;
+  visit_date: string;
+  weight_kg: string;
+  symptoms: string;
+  symptom_duration: string;
+  diagnosis: string;
+  medications: string;
+  pregnant: string;
+  blood_pressure: string;
+  temperature: string;
+  blood_sugar: string;
+  lab_done: boolean | null;
+  lab_tests: string;
+  lab_results: string;
+  lab_date: string | null;
+  lab_name: string;
+  notes: string;
+  source_ref?: string | null;
+  created_at: string;
+  profiles?: { full_name: string } | null;
+}
+export type VisitFields = Omit<PatientVisit, 'id' | 'patient_id' | 'created_at' | 'profiles' | 'source_ref'>;
+
+export interface PatientLogEntry {
+  id: number;
+  patient_id: string | null;
+  patient_name: string;
+  action: string;
+  at: string;
+  profiles?: { full_name: string } | null;
 }

@@ -26,7 +26,7 @@ export default function Team({ profile, locations, notify, refresh }: PageProps)
           <li>They open the email, set a password and their name.</li>
           <li>They appear below: choose their store. Until then they can’t record anything.</li>
         </ol>
-        <p className="muted small">Staff record stock received, sales, returns, damage and transfers at their own store only. Owners work at every store, manage products and people, set opening stock and correct counts. Nobody can edit or delete a recorded entry; mistakes are fixed with a count correction, so the history always adds up.</p>
+        <p className="muted small">Staff record stock received, sales, returns, damage and transfers at their own store only. Owners work at every store, manage products and people, set opening stock and correct counts. Patient records are open only to owners and staff you mark “Patients: allowed”. Nobody can edit or delete a recorded entry; mistakes are fixed with a count correction, so the history always adds up.</p>
       </div>
       {err && <p className="error">{err}</p>}
       {!team ? <p className="muted">Loading…</p> : (
@@ -38,7 +38,7 @@ export default function Team({ profile, locations, notify, refresh }: PageProps)
               <li key={p.id} className="row static wrap-row">
                 <span className="row-main">
                   <span className="name">{p.full_name || 'No name yet'}{me ? ' (you)' : ''}</span>
-                  <span className="meta">{p.role === 'owner' ? 'Owner · all stores' : 'Staff'} · joined {dateTime(p.created_at)}</span>
+                  <span className="meta">{p.role === 'owner' ? 'Owner · all stores' : 'Staff'}{p.role === 'staff' && p.can_see_patients ? ' · sees patients' : ''} · joined {dateTime(p.created_at)}</span>
                 </span>
                 <span className="actions tight">
                   {p.role === 'staff' && (
@@ -50,6 +50,13 @@ export default function Team({ profile, locations, notify, refresh }: PageProps)
                       <option value="">No store (can’t record)</option>
                       {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </select>
+                  )}
+                  {p.role === 'staff' && (
+                    <button className={p.can_see_patients ? 'small' : 'ghost small'} aria-pressed={!!p.can_see_patients}
+                      title="Patient records are health information: allow only staff who care for patients."
+                      onClick={() => change(p, { can_see_patients: !p.can_see_patients }, p.can_see_patients ? `${who} can no longer see patients` : `${who} can now see patient records`)}>
+                      {p.can_see_patients ? 'Patients: allowed' : 'Patients: no access'}
+                    </button>
                   )}
                   {!me && (
                     <button className="ghost small" onClick={() => change(p, { role: p.role === 'owner' ? 'staff' : 'owner' }, `${who} is now ${p.role === 'owner' ? 'staff' : 'an owner'}`)}>
