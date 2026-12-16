@@ -12,8 +12,7 @@ await db.exec(`
   grant usage on schema auth to authenticated, anon;
   grant execute on function auth.uid() to authenticated, anon;
   grant usage on schema public to authenticated, anon;
-  alter default privileges in schema public grant all on tables to authenticated, anon;
-  alter default privileges in schema public grant all on sequences to authenticated, anon;
+  -- Like a new Supabase project: no default table grants, so schema.sql must grant them.
 `);
 await db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')); // must be re-runnable

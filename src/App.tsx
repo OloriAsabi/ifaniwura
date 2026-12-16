@@ -36,6 +36,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [data, setData] = useState<AppData | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [profileError, setProfileError] = useState('');
   const [toast, setToast] = useState('');
   const [mustSetPassword, setMustSetPassword] = useState(arrivedToSetPassword);
   const [storeId, setStoreIdState] = useState(remembered);
@@ -59,9 +60,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!session) { setProfile(null); return; }
+    if (!session) { setProfile(null); setProfileError(''); return; }
     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
-      .then(({ data: p }) => setProfile((p as Profile | null) ?? { id: session.user.id, role: 'none', full_name: '', location_id: null }));
+      .then(({ data: p, error }) => {
+        // A database error is not the same as "not on the team": say what went wrong.
+        if (error) { setProfileError(error.message); return; }
+        setProfileError('');
+        setProfile((p as Profile | null) ?? { id: session.user.id, role: 'none', full_name: '', location_id: null });
+      });
   }, [session]);
 
   const refresh = useCallback(async () => {
@@ -111,6 +117,14 @@ export default function App() {
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session) return <Login />;
   if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); navigate('/stock'); }} />;
+  if (profileError) return (
+    <div className="center card narrow">
+      <h1>Can't load your account</h1>
+      <p>The database refused the request: <code>{profileError}</code></p>
+      <p className="muted">If it says "permission denied", run the latest <code>supabase/schema.sql</code> in the Supabase SQL Editor, then reload.</p>
+      <button onClick={() => supabase.auth.signOut()}>Sign out</button>
+    </div>
+  );
   if (!profile) return <div className="center muted">Loading your account…</div>;
   if (profile.role === 'none') return <NoAccess email={session.user.email ?? ''} />;
   if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email ?? ''} noStore />;

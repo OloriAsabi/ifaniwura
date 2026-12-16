@@ -695,3 +695,12 @@ create policy "members record movements as themselves" on public.stock_movements
     -- (a sale by record_sale, so that every sale has a receipt).
     and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume', 'sale')
   );
+
+-- ── API access ─────────────────────────────────────────────────────────────
+-- Newer Supabase projects no longer expose new tables to the API by default,
+-- so grant the signed-in role access explicitly. Row level security above still
+-- decides which rows each person can read or change; anon gets nothing.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
