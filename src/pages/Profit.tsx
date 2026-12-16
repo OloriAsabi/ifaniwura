@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { deleteExpense, loadExpenses, loadProfit, saveExpense, saveRate } from '../data';
 import { friendlyError, money, moneyWhole, num, pct, qty, symbol } from '../format';
 import { toCsv, download } from '../csv';
@@ -185,7 +186,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
               <tbody>
                 {r.products.map((p) => (
                   <tr key={p.id}>
-                    <td data-l="Product"><a href={`#product/${p.id}`}>{p.item?.name ?? '—'}</a></td>
+                    <td data-l="Product"><Link to={`/product/${p.id}`}>{p.item?.name ?? '—'}</Link></td>
                     <td data-l="Sold" className="r">{p.item ? qty(p.units, p.item) : num(p.units)}</td>
                     <td data-l="Sales" className="r">{money(p.revenue)}</td>
                     <td data-l="Cost" className="r">{money(p.cost)}</td>
@@ -206,7 +207,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
               <tbody>
                 {r.lossRows.map((x) => (
                   <tr key={x.id}>
-                    <td data-l="Item"><a href={`#product/${x.id}`}>{x.item?.name ?? '—'}</a>{x.item?.kind === 'material' ? <span className="muted"> · material</span> : ''}</td>
+                    <td data-l="Item"><Link to={`/product/${x.id}`}>{x.item?.name ?? '—'}</Link>{x.item?.kind === 'material' ? <span className="muted"> · material</span> : ''}</td>
                     <td data-l="Quantity" className="r">{x.item ? qty(x.units, x.item) : num(x.units)}</td>
                     <td data-l="Value" className={`r ${x.cost > 0 ? 'neg' : ''}`}>{money(x.cost)}</td>
                   </tr>

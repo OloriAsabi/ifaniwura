@@ -13,7 +13,9 @@ import Team from './pages/Team';
 import Profit from './pages/Profit';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
-import { go, readRoute } from './route';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import ErrorBoundary from './ErrorBoundary';
+import mark from './logo-mark.png';
 import type { AppData, PageProps, Profile, RecipeLine, StockItem } from './types';
 
 // An invite or password-reset email lands here with `type=invite|recovery` in
@@ -24,21 +26,27 @@ const arrivedToSetPassword = /type=(invite|recovery)/.test(location.hash);
 const STORE_KEY = 'ifaniwura.store';
 const remembered = () => { try { return localStorage.getItem(STORE_KEY) ?? ''; } catch { return ''; } };
 
+// Light by default; the switch in the header remembers a choice of dark.
+const THEME_KEY = 'ifaniwura.theme';
+type Theme = 'light' | 'dark';
+const savedTheme = (): Theme => { try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; } };
+
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [route, setRoute] = useState(readRoute);
   const [data, setData] = useState<AppData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState('');
   const [mustSetPassword, setMustSetPassword] = useState(arrivedToSetPassword);
   const [storeId, setStoreIdState] = useState(remembered);
 
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => {
-    const onHash = () => setRoute(readRoute());
-    addEventListener('hashchange', onHash);
-    return () => removeEventListener('hashchange', onHash);
-  }, []);
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode */ }
+  }, [theme]);
 
   useEffect(() => {
     if (!configured) return;
@@ -102,7 +110,7 @@ export default function App() {
   if (!configured) return <Setup />;
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session) return <Login />;
-  if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); go('stock'); }} />;
+  if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); navigate('/stock'); }} />;
   if (!profile) return <div className="center muted">Loading your account…</div>;
   if (profile.role === 'none') return <NoAccess email={session.user.email ?? ''} />;
   if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email ?? ''} noStore />;
@@ -121,36 +129,44 @@ export default function App() {
     ['activity', 'Activity'],
     ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
   ];
-  const active = route.page === 'product' ? 'stock' : route.page === 'receipt' ? 'sell' : route.page;
+  const section = pathname.split('/')[1] || 'stock';
+  const active = section === 'product' ? 'stock' : section === 'receipt' ? 'sell' : section;
+  const ownerOnly = (el: JSX.Element) => (isOwner ? el : <Navigate to="/stock" replace />);
 
   return (
     <>
       <header className="bar no-print">
         <div className="wrap bar-in">
-          <a className="brand" href="#stock">Ifaniwura <span>Inventory</span></a>
+          <Link className="brand" to="/stock"><img src={mark} alt="" width="40" height="34" />Ifaniwura <span>Inventory</span></Link>
           {isOwner ? (
             <select className="store-pick" value={effectiveStore} onChange={(e) => setStoreId(e.target.value)} aria-label="Store">
               <option value="">All stores</option>
               {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           ) : <span className="store-tag">{store?.name ?? ''}</span>}
+          <button className="ghost small icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>{theme === 'dark' ? '☀' : '☾'}</button>
           <button className="ghost small" onClick={() => supabase.auth.signOut()}>Sign out</button>
           <nav className="tabs">
-            {tabs.map(([k, l]) => <a key={k} href={`#${k}`} className={active === k ? 'on' : ''}>{l}</a>)}
+            {tabs.map(([k, l]) => <Link key={k} to={`/${k}`} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined}>{l}</Link>)}
           </nav>
         </div>
       </header>
       <main className="wrap">
         {loadError && <p className="error">{loadError} <button className="link" onClick={refresh}>Try again</button></p>}
-        {route.page === 'product' ? <Product id={route.id ?? ''} {...ctx} />
-          : route.page === 'sell' ? <Sell id={route.id} {...ctx} />
-          : route.page === 'receipt' && route.id ? <Receipt id={route.id} />
-          : route.page === 'transfers' ? <Transfers {...ctx} />
-          : route.page === 'activity' ? <Activity {...ctx} />
-          : route.page === 'products' && isOwner ? <Products {...ctx} />
-          : route.page === 'team' && isOwner ? <Team {...ctx} />
-          : route.page === 'profit' && isOwner ? <Profit {...ctx} />
-          : <Stock {...ctx} />}
+        <ErrorBoundary resetKey={pathname}>
+          <Routes>
+            <Route path="/stock" element={<Stock {...ctx} />} />
+            <Route path="/product/:id" element={<Product {...ctx} />} />
+            <Route path="/sell/:productId?" element={<Sell {...ctx} />} />
+            <Route path="/receipt/:id" element={<Receipt />} />
+            <Route path="/transfers" element={<Transfers {...ctx} />} />
+            <Route path="/activity" element={<Activity {...ctx} />} />
+            <Route path="/profit" element={ownerOnly(<Profit {...ctx} />)} />
+            <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
+            <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />
+            <Route path="*" element={<Navigate to="/stock" replace />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
       {toast && <div className="toast no-print" role="status">{toast}</div>}
     </>

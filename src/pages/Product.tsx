@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
-import { go } from '../route';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { loadMovements, loadProduction, recordMovement, recordProduction, sendTransfer } from '../data';
 import type { Currency, Location, Movement, MovementKind, PageProps, ProductionRun, RecipeLine, StockItem } from '../types';
 import { KINDS, dateTime, friendlyError, kindsFor, lowStores, money, num, pct, priceFor, qty, symbol, wholeOnly } from '../format';
@@ -15,7 +15,9 @@ interface FormProps {
   onSaved: (text: string) => Promise<void>;
 }
 
-export default function Product({ id, stock, locations, storeId, transfers, refresh, notify, isOwner, profile }: PageProps & { id: string }) {
+export default function Product({ stock, locations, storeId, transfers, refresh, notify, isOwner, profile }: PageProps) {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
   const product = stock?.find((p) => p.id === id);
   const [moves, setMoves] = useState<Movement[] | null>(null);
   const [form, setForm] = useState<FormKind | null>(null);
@@ -34,7 +36,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
   useEffect(() => { loadHistory(); loadRuns(); }, [loadHistory, loadRuns]);
 
   if (!stock) return <p className="muted pad">Loading…</p>;
-  if (!product) return <p className="pad">Product not found. <a href="#stock">Back to stock</a></p>;
+  if (!product) return <p className="pad">Product not found. <Link to="/stock">Back to stock</Link></p>;
 
   // Stores this person may record at: staff their own, the owner any.
   const workable = isOwner ? locations : locations.filter((l) => l.id === profile.location_id);
@@ -52,7 +54,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
 
   return (
     <>
-      <p><a href="#stock">← All stock</a></p>
+      <p><Link to="/stock">← All stock</Link></p>
       <section className="hero card">
         <div>
           <h1>{product.name}</h1>
@@ -74,19 +76,19 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
             </div>
           ))}
           <div className="sum"><span>All stores</span><b>{num(product.total)}</b></div>
-          {inTransit > 0 && <p className="transit-note">+ {qty(inTransit, product)} in transit between stores (<a href="#transfers">see transfers</a>)</p>}
+          {inTransit > 0 && <p className="transit-note">+ {qty(inTransit, product)} in transit between stores (<Link to="/transfers">see transfers</Link>)</p>}
         </div>
       </section>
 
       {product.active && (
         <div className="actions">
-          {!isMaterial && <button onClick={() => go('sell', product.id)}>Sell</button>}
+          {!isMaterial && <button onClick={() => navigate(`/sell/${product.id}`)}>Sell</button>}
           {!isMaterial && recipe.length > 0 && <button className="ghost" onClick={() => setForm('make')}>Make a batch</button>}
           {kinds.map(([k, v]) => (
             <button key={k} className="ghost" onClick={() => setForm(k)}>{v.verb}</button>
           ))}
           {locations.length > 1 && <button className="ghost" onClick={() => setForm('transfer')}>Send to another store</button>}
-          {isOwner && <button className="ghost" onClick={() => go('products', product.id)}>Edit product</button>}
+          {isOwner && <button className="ghost" onClick={() => navigate(`/products/${product.id}`)}>Edit product</button>}
         </div>
       )}
 
@@ -103,7 +105,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
           <h2>Materials for one {product.unit === 'pcs' ? 'item' : product.unit}</h2>
           {recipe.length === 0 ? (
             <p className="muted">No recipe yet. {isOwner
-              ? <>Add the materials one item uses under <button className="link" onClick={() => go('products', product.id)}>Edit product</button>, then use “Make a batch” to turn materials into stock.</>
+              ? <>Add the materials one item uses under <button className="link" onClick={() => navigate(`/products/${product.id}`)}>Edit product</button>, then use “Make a batch” to turn materials into stock.</>
               : 'The owner adds it under Products.'}</p>
           ) : (
             <table className="stack">
@@ -111,7 +113,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
               <tbody>
                 {recipe.map((r) => (
                   <tr key={r.material_id}>
-                    <td data-l="Material"><a href={`#product/${r.material_id}`}>{r.material.name}</a></td>
+                    <td data-l="Material"><Link to={`/product/${r.material_id}`}>{r.material.name}</Link></td>
                     <td data-l="Uses" className="r">{qty(r.quantity, r.material)}</td>
                     <td data-l="Cost now" className="r">{money(r.quantity * Number(r.material.cost_price))}</td>
                   </tr>
@@ -142,7 +144,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
         </section>
       )}
       {isMaterial && usedIn.length > 0 && (
-        <p className="muted">Used in: {usedIn.map((p, i) => <Fragment key={p.id}>{i ? ', ' : ''}<a href={`#product/${p.id}`}>{p.name}</a></Fragment>)}</p>
+        <p className="muted">Used in: {usedIn.map((p, i) => <Fragment key={p.id}>{i ? ', ' : ''}<Link to={`/product/${p.id}`}>{p.name}</Link></Fragment>)}</p>
       )}
 
       <h2>History{storeId ? ` · ${locations.find((l) => l.id === storeId)?.name ?? ''}` : ''}</h2>
@@ -174,9 +176,9 @@ export function MoveTable({ moves, showProduct = false, showStore = true }: { mo
           {moves.map((m) => (
             <tr key={m.id}>
               <td data-l="When">{dateTime(m.created_at)}</td>
-              {showProduct && <td data-l="Product"><a href={`#product/${m.product_id}`}>{m.products?.name ?? '—'}</a></td>}
+              {showProduct && <td data-l="Product"><Link to={`/product/${m.product_id}`}>{m.products?.name ?? '—'}</Link></td>}
               {showStore && <td data-l="Store">{m.locations?.name ?? '—'}</td>}
-              <td data-l="What">{KINDS[m.kind]?.label ?? m.kind}{m.receipt_id && <> · <a href={`#receipt/${m.receipt_id}`}>receipt</a></>}</td>
+              <td data-l="What">{KINDS[m.kind]?.label ?? m.kind}{m.receipt_id && <> · <Link to={`/receipt/${m.receipt_id}`}>receipt</Link></>}</td>
               <td data-l="Qty" className={`r ${m.quantity < 0 ? 'neg' : 'pos'}`}>{m.quantity > 0 ? '+' : ''}{num(m.quantity)}</td>
               <td data-l="Price" className="r">{m.unit_price != null ? money(m.unit_price, m.locations?.currency) : ''}</td>
               <td data-l="By">{m.profiles?.full_name || '—'}</td>

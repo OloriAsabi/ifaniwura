@@ -1,0 +1,12 @@
+{
+  "name": "Ifaniwura Inventory",
+  "short_name": "Ifaniwura",
+  "start_url": "/stock",
+  "display": "standalone",
+  "background_color": "#f7f6f1",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

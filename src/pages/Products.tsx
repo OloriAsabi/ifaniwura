@@ -1,6 +1,6 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../supabase';
-import { go, readRoute } from '../route';
 import { saveProduct, setRecipe } from '../data';
 import { friendlyError, money, num, qty } from '../format';
 import { parseCsv, toCsv, download } from '../csv';
@@ -44,7 +44,8 @@ const BASE_COLUMNS = ['sku', 'name', 'type', 'category', 'unit', 'cost_price', '
 const openingCol = (l: Location) => `opening_${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
 
 export default function Products({ stock, locations, refresh, notify }: PageProps) {
-  const { id } = readRoute();
+  const { id } = useParams();
+  const navigate = useNavigate();
   const editing: FormState | undefined = id === 'new' ? BLANK : stock?.find((p) => p.id === id);
   const [importing, setImporting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -54,7 +55,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
 
   if (!stock) return <p className="muted pad">Loading…</p>;
   if (id && editing) {
-    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} onDone={async (msg?: string) => { if (msg) { notify(msg); await refresh(); } go('products'); }} />;
+    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} onDone={async (msg?: string) => { if (msg) { notify(msg); await refresh(); } navigate('/products'); }} />;
   }
 
   const exportStock = () => download(`ifaniwura-stock-${new Date().toLocaleDateString('en-CA')}.csv`, toCsv<StockItem>(stock, [
@@ -78,7 +79,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
       <div className="head-row">
         <h1>Products</h1>
         <div className="actions">
-          <button onClick={() => go('products', 'new')}>Add product or material</button>
+          <button onClick={() => navigate(`/products/${'new'}`)}>Add product or material</button>
           <button className="ghost" onClick={() => setImporting(!importing)}>Import from spreadsheet</button>
           <button className="ghost" onClick={exportStock} disabled={!stock.length}>Download stock CSV</button>
         </div>
@@ -96,7 +97,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
           <tbody>
             {list.map((p) => (
               <tr key={p.id} className={p.active ? '' : 'dim'}>
-                <td data-l="Product"><a href={`#product/${p.id}`}>{p.name}</a></td>
+                <td data-l="Product"><Link to={`/product/${p.id}`}>{p.name}</Link></td>
                 <td data-l="SKU">{p.sku}</td>
                 <td data-l="Category">{p.category}</td>
                 <td data-l="Average cost" className="r">{money(p.cost_price)}{view === 'material' ? ` / ${p.unit}` : ''}</td>
@@ -106,7 +107,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
                   <td data-l="Price £" className="r">{money(p.sell_price_gbp, 'GBP')}</td>
                 </>}
                 <td data-l="All stores" className="r">{qty(p.total, p)}</td>
-                <td><button className="link" onClick={() => go('products', p.id)}>Edit</button></td>
+                <td><button className="link" onClick={() => navigate(`/products/${p.id}`)}>Edit</button></td>
               </tr>
             ))}
           </tbody>

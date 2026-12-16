@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { loadReceipt } from '../data';
 import { dateTime, friendlyError, money, num, paymentLabel, receiptNo, whatsappLink } from '../format';
 import type { FullReceipt } from '../types';
@@ -27,7 +28,8 @@ function asText(r: FullReceipt, no: string) {
   ].join('\n');
 }
 
-export default function Receipt({ id }: { id: string }) {
+export default function Receipt() {
+  const { id = '' } = useParams();
   const [r, setR] = useState<FullReceipt | null>(null);
   const [err, setErr] = useState('');
 
@@ -46,7 +48,7 @@ export default function Receipt({ id }: { id: string }) {
     return () => { document.title = before; };
   }, [no]);
 
-  if (err) return <p className="error pad">{err} <a href="#sell">Back to Sell</a></p>;
+  if (err) return <p className="error pad">{err} <Link to="/sell">Back to Sell</Link></p>;
   if (!r) return <p className="muted pad">Loading receipt…</p>;
 
   const store = r.locations;
@@ -55,13 +57,13 @@ export default function Receipt({ id }: { id: string }) {
   return (
     <>
       <div className="no-print">
-        <p><a href="#sell">← Sell</a></p>
+        <p><Link to="/sell">← Sell</Link></p>
         <div className="actions">
           <button onClick={() => print()}>Print or save as PDF</button>
           <a className="button ghost" href={whatsappLink(r.customer_phone, asText(r, no), r.currency)} target="_blank" rel="noreferrer">
             {r.customer_phone ? `Send to ${r.customer_name || r.customer_phone} on WhatsApp` : 'Send on WhatsApp'}
           </a>
-          <a className="button ghost" href="#sell">New sale</a>
+          <Link className="button ghost" to="/sell">New sale</Link>
         </div>
       </div>
 

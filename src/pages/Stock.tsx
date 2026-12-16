@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { go } from '../route';
+import { Link, useNavigate } from 'react-router-dom';
 import { lowStores, money, num, qty } from '../format';
 import type { ItemKind, PageProps, StockItem } from '../types';
 
 export default function Stock({ stock, locations, store, storeId }: PageProps) {
+  const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
@@ -61,7 +62,7 @@ export default function Stock({ stock, locations, store, storeId }: PageProps) {
       {active.length === 0 ? (
         <div className="card empty">
           <h2>No products yet</h2>
-          <p>The owner adds products under <a href="#products">Products</a>, one at a time or from a spreadsheet.</p>
+          <p>The owner adds products under <Link to="/products">Products</Link>, one at a time or from a spreadsheet.</p>
         </div>
       ) : shown.length === 0 ? (
         <p className="muted pad">Nothing matches.</p>
@@ -71,7 +72,7 @@ export default function Stock({ stock, locations, store, storeId }: PageProps) {
             const lows = lowOf(p);
             return (
               <li key={p.id}>
-                <button className="row" onClick={() => go('product', p.id)}>
+                <button className="row" onClick={() => navigate(`/product/${p.id}`)}>
                   <span className="row-main">
                     <span className="name">{p.name}</span>
                     <span className="meta">{p.sku}{p.category ? ` · ${p.category}` : ''}</span>

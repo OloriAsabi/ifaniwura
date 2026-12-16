@@ -4,7 +4,9 @@ Stock, production and profit tracker for Ifaniwura Limited (3 stores: Lagos ₦,
 Abuja ₦, UK £). Owner + staff; staff are tied to one store.
 
 ## Stack
-- Vite + React 18 + TypeScript (`src/`), hosted on Netlify (`netlify.toml`).
+- Vite + React 18 + TypeScript (`src/`), React Router (clean paths like
+  `/stock`, `/receipt/:id`; Netlify serves index.html for every path).
+  Hosted on Netlify (`netlify.toml`). Brand: `src/logo.png`, `src/logo-mark.png`.
 - Supabase Postgres: the whole schema, access rules and business logic live in
   `supabase/schema.sql` (re-runnable). No server of our own.
 - Stock is never typed in: it is the sum of `stock_movements` (append-only

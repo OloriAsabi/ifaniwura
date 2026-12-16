@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { go } from '../route';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { loadReceipts, recordSale } from '../data';
 import { PAYMENTS, dateTime, friendlyError, money, num, paymentLabel, priceFor, qty, receiptNo, symbol } from '../format';
 import { StorePicker } from './Product';
@@ -8,7 +8,10 @@ import type { PageProps, PaymentMethod, Receipt, StockItem } from '../types';
 // Quantity and price hold the input's text while typing.
 interface CartLine { product_id: string; quantity: string; price: string }
 
-export default function Sell({ id, stock, locations, storeId, isOwner, profile, refresh, notify }: PageProps & { id?: string }) {
+export default function Sell({ stock, locations, storeId, isOwner, profile, refresh, notify }: PageProps) {
+  const { productId: id } = useParams();
+  const navigate = useNavigate();
+  const prefilled = useRef('');
   // Stores this person may sell at: staff their own, the owner any.
   const workable = useMemo(() => (isOwner ? locations : locations.filter((l) => l.id === profile.location_id)), [isOwner, locations, profile.location_id]);
   const [loc, setLoc] = useState(workable.some((l) => l.id === storeId) ? storeId : workable.length === 1 ? workable[0].id : '');
@@ -36,7 +39,10 @@ export default function Sell({ id, stock, locations, storeId, isOwner, profile, 
 
   // "Sell" on a product's page lands here with that product in the basket.
   useEffect(() => {
-    if (id && byId[id]) { add(byId[id]); go('sell'); }
+    if (!id || !byId[id] || prefilled.current === id) return;
+    prefilled.current = id;
+    add(byId[id]);
+    navigate('/sell', { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, byId]);
 
@@ -78,7 +84,7 @@ export default function Sell({ id, stock, locations, storeId, isOwner, profile, 
       });
       notify(`Sold at ${store.name}: ${money(total, cur)}`);
       await refresh();
-      go('receipt', receiptId);
+      navigate(`/receipt/${receiptId}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
   };
 
@@ -149,7 +155,7 @@ export default function Sell({ id, stock, locations, storeId, isOwner, profile, 
         <ul className="list">
           {recent.map((r) => (
             <li key={r.id}>
-              <button className="row" onClick={() => go('receipt', r.id)}>
+              <button className="row" onClick={() => navigate(`/receipt/${r.id}`)}>
                 <span className="row-main">
                   <span className="name">{receiptNo(r.number, r.locations?.name)}{r.customer_name ? ` · ${r.customer_name}` : ''}</span>
                   <span className="meta">{dateTime(r.created_at)} · {paymentLabel(r.payment_method)} · {r.profiles?.full_name || '—'}</span>

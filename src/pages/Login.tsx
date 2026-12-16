@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../supabase';
 import { friendlyError } from '../format';
+import logo from '../logo.png';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -27,7 +28,8 @@ export default function Login() {
   return (
     <div className="login">
       <form className="card narrow" onSubmit={signIn}>
-        <h1>Ifaniwura <span className="accent">Inventory</span></h1>
+        <img className="login-logo" src={logo} alt="Ifaniwura Limited" width="110" height="123" />
+        <h1>Inventory</h1>
         <p className="muted">Sign in to record and check stock.</p>
         <label>Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
@@ -61,6 +63,7 @@ export function SetPassword({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       <form className="card narrow" onSubmit={save}>
+        <img className="login-logo" src={logo} alt="Ifaniwura Limited" width="110" height="123" />
         <h1>Set your password</h1>
         <label>Your name (shown on what you record)<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
         <label>New password<input type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
