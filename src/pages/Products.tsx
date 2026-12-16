@@ -1,9 +1,10 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../supabase';
-import { saveProduct, setRecipe } from '../data';
+import { removeProductPhoto, saveProduct, setRecipe, uploadProductPhoto } from '../data';
 import { friendlyError, money, num, qty } from '../format';
 import { parseCsv, toCsv, download } from '../csv';
+import { Thumb } from './Product';
 import type { ItemKind, Location, NewMovement, PageProps, RecipeLine, StockItem } from '../types';
 
 // Number fields hold the input's text while editing.
@@ -21,6 +22,7 @@ interface FormState {
   sell_price_gbp: NumText;
   reorder_level: NumText;
   active: boolean;
+  image_url?: string | null;
 }
 
 interface ImportRow {
@@ -36,6 +38,10 @@ interface ImportRow {
   opening: Record<string, number>;
   exists: boolean;
 }
+
+// Suggestions only: any category can be typed.
+const PRODUCT_CATEGORIES = ['Herbs', 'Roots & barks', 'Herbal mixtures', 'Honey', 'Oils', 'Soaps', 'Creams & ointments', 'Teas & powders', 'Spiritual products', 'Candles & incense', 'Beads', 'Gift sets'];
+const MATERIAL_CATEGORIES = ['Raw herbs', 'Roots & barks', 'Honey', 'Oils', 'Soap base', 'Fragrance', 'Packaging', 'Labels'];
 
 const BLANK: FormState = { sku: '', name: '', category: '', unit: 'pcs', kind: 'product', recipe: [], cost_price: '', sell_price: '', sell_price_gbp: '', reorder_level: '', active: true };
 // type: "product" (or empty) for things you sell, "material" for things used to make them.
@@ -55,7 +61,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
 
   if (!stock) return <p className="muted pad">Loading…</p>;
   if (id && editing) {
-    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} onDone={async (msg?: string) => { if (msg) { notify(msg); await refresh(); } navigate('/products'); }} />;
+    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} categories={[...new Set(stock.map((p) => p.category).filter(Boolean))]} onDone={async (msg?: string) => { if (msg) { notify(msg); await refresh(); } navigate('/products'); }} />;
   }
 
   const exportStock = () => download(`ifaniwura-stock-${new Date().toLocaleDateString('en-CA')}.csv`, toCsv<StockItem>(stock, [
@@ -97,7 +103,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
           <tbody>
             {list.map((p) => (
               <tr key={p.id} className={p.active ? '' : 'dim'}>
-                <td data-l="Product"><Link to={`/product/${p.id}`}>{p.name}</Link></td>
+                <td data-l="Product"><Link className="with-thumb" to={`/product/${p.id}`}><Thumb src={p.image_url} small />{p.name}</Link></td>
                 <td data-l="SKU">{p.sku}</td>
                 <td data-l="Category">{p.category}</td>
                 <td data-l="Average cost" className="r">{money(p.cost_price)}{view === 'material' ? ` / ${p.unit}` : ''}</td>
@@ -117,7 +123,7 @@ export default function Products({ stock, locations, refresh, notify }: PageProp
   );
 }
 
-function ProductForm({ initial, materials, onDone }: { initial: FormState; materials: StockItem[]; onDone: (msg?: string) => void }) {
+function ProductForm({ initial, materials, categories, onDone }: { initial: FormState; materials: StockItem[]; categories: string[]; onDone: (msg?: string) => void }) {
   const [f, setF] = useState<FormState>({ ...initial });
   const [lines, setLines] = useState(initial.recipe.map((r) => ({ material_id: r.material_id, quantity: String(r.quantity) })));
   const isMaterial = f.kind === 'material';
@@ -125,7 +131,28 @@ function ProductForm({ initial, materials, onDone }: { initial: FormState; mater
   const recipeCost = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * Number(matById[l.material_id]?.cost_price ?? 0), 0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  // Labour and other costs for one item, added to the materials to give the cost.
+  const [extra, setExtra] = useState('');
   const set = (k: keyof FormState) => (e: ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const recipeFilled = !isMaterial && lines.some((l) => l.material_id && Number(l.quantity) > 0);
+  const calculated = Math.round((recipeCost + (Number(extra) || 0)) * 100) / 100;
+  useEffect(() => {
+    if (recipeFilled && (f.cost_price === '' || Number(f.cost_price) === 0)) setF((x) => ({ ...x, cost_price: String(calculated) }));
+  }, [calculated, recipeFilled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const missingCost = lines.filter((l) => matById[l.material_id] && !(Number(matById[l.material_id].cost_price) > 0)).map((l) => matById[l.material_id].name);
+  const costMatches = Math.abs((Number(f.cost_price) || 0) - calculated) < 0.005;
+
+  const pickPhoto = async (file: File) => {
+    setPhotoBusy(true); setErr('');
+    try {
+      const url = await uploadProductPhoto(file);
+      // Replacing a photo not yet saved: drop the one uploaded a moment ago.
+      if (f.image_url && f.image_url !== initial.image_url) removeProductPhoto(f.image_url);
+      setF((x) => ({ ...x, image_url: url }));
+    } catch (e2) { setErr(friendlyError(e2)); }
+    setPhotoBusy(false);
+  };
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -147,7 +174,9 @@ function ProductForm({ initial, materials, onDone }: { initial: FormState; mater
         sell_price_gbp: Number(f.sell_price_gbp) || 0,
         reorder_level: Math.max(0, Math.floor(Number(f.reorder_level) || 0)),
         active: f.active,
+        image_url: f.image_url || null,
       });
+      if (initial.image_url && initial.image_url !== f.image_url) removeProductPhoto(initial.image_url);
       const before = JSON.stringify(initial.recipe.map((r) => [r.material_id, Number(r.quantity)]));
       const after = JSON.stringify(recipe.map((l) => [l.material_id, Number(l.quantity)]));
       if (!isMaterial && before !== after) await setRecipe(saved.id, recipe.map((l) => ({ material_id: l.material_id, quantity: Number(l.quantity) })));
@@ -163,10 +192,20 @@ function ProductForm({ initial, materials, onDone }: { initial: FormState; mater
         <button type="button" className={!isMaterial ? 'on' : ''} onClick={() => setF({ ...f, kind: 'product' })}>Product you sell</button>
         <button type="button" className={isMaterial ? 'on' : ''} onClick={() => setF({ ...f, kind: 'material' })}>Material you make things from</button>
       </div>
+      <div className="photo-pick">
+        {f.image_url ? <img src={f.image_url} alt="" /> : <span className="photo-empty" aria-hidden="true">No photo</span>}
+        <div className="actions tight">
+          <label className="file">{photoBusy ? 'Uploading…' : f.image_url ? 'Change photo' : 'Add photo'}
+            <input type="file" accept="image/*" disabled={photoBusy} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) pickPhoto(file); }} />
+          </label>
+          {f.image_url && <button type="button" className="ghost small" onClick={() => setF({ ...f, image_url: null })}>Remove photo</button>}
+        </div>
+      </div>
       <div className="grid2">
         <label>Name<input required value={f.name} onChange={set('name')} autoFocus /></label>
         <label>SKU / code<input required value={f.sku} onChange={set('sku')} /></label>
-        <label>Category<input value={f.category} onChange={set('category')} /></label>
+        <label>Category<input list="product-cats" value={f.category} onChange={set('category')} placeholder="Herbs, honey, oils…" /></label>
+        <datalist id="product-cats">{[...new Set([...(isMaterial ? MATERIAL_CATEGORIES : PRODUCT_CATEGORIES), ...categories])].map((c) => <option key={c} value={c} />)}</datalist>
         <label>Unit<input value={f.unit} onChange={set('unit')} placeholder={isMaterial ? 'm, yard, kg, litre, pcs' : 'pcs, bottle, set'} /></label>
         <label>{isMaterial ? `Cost per ${f.unit || 'unit'} (₦)` : 'Cost per item (₦)'}<input type="number" inputMode="decimal" min="0" step="0.0001" value={f.cost_price} onChange={set('cost_price')} /></label>
         {!isMaterial && <>
@@ -197,7 +236,18 @@ function ProductForm({ initial, materials, onDone }: { initial: FormState; mater
             <div className="actions">
               <button type="button" className="ghost small" onClick={() => setLines([...lines, { material_id: '', quantity: '' }])}>+ Add material</button>
             </div>
-            {lines.length > 0 && <p>Materials per item at today's costs: <b>{money(recipeCost)}</b>. Labour and other costs are added when a batch is made.</p>}
+            {lines.length > 0 && (
+              <div className="cost-calc">
+                <p>Materials for one item: <b>{money(recipeCost)}</b></p>
+                <label>Labour and other costs per item (₦, optional)<input type="number" inputMode="decimal" min="0" step="0.01" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="e.g. filling, labelling, transport share" /></label>
+                <p>Cost per item: <b>{money(calculated)}</b>
+                  {recipeFilled && !costMatches && <> <button type="button" className="small" onClick={() => setF({ ...f, cost_price: String(calculated) })}>Use as cost per item</button></>}
+                  {recipeFilled && costMatches && <span className="muted"> · set as the cost per item</span>}
+                </p>
+                {missingCost.length > 0 && <p className="error small">No cost yet for {missingCost.join(', ')}: set it on the material, or receive a delivery at a price, so it counts here.</p>}
+                <p className="muted small">Enter how much of each material one item uses, e.g. 0.34 litre of honey, 1 bottle, 1 label, 1 shrink wrap. When you record a batch with “Make a batch”, the real costs at that moment are used.</p>
+              </div>
+            )}
           </>}
         </section>
       )}

@@ -232,7 +232,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
         {r.exp.length === 0 ? <p className="muted">No overheads recorded for this period. Add rent, salaries, power and other running costs to see your true profit.</p> : (
           <div className="scroll">
             <table className="stack">
-              <thead><tr><th>Date</th><th>What</th><th>Store</th><th className="r">Amount</th><th className="r">In ₦</th><th>Note</th><th /></tr></thead>
+              <thead><tr><th>Date</th><th>What</th><th>Store</th><th className="r">Amount</th><th className="r">In ₦</th><th>Details</th><th /></tr></thead>
               <tbody>
                 {r.exp.map((e) => (
                   <tr key={e.id}>
@@ -241,7 +241,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
                     <td data-l="Store">{e.locations?.name ?? 'Whole company'}</td>
                     <td data-l="Amount" className="r">{money(e.amount, e.currency)}</td>
                     <td data-l="In ₦" className="r">{e.ngn == null ? <span className="neg">no rate</span> : money(e.ngn)}</td>
-                    <td data-l="Note">{e.note}</td>
+                    <td data-l="Details">{e.note}</td>
                     <td><button className="link" onClick={() => removeExpense(e)}>Remove</button></td>
                   </tr>
                 ))}
@@ -279,50 +279,68 @@ function Warnings({ r, foreign, rates }: { r: { noRate: number; unpriced: number
   return <div className="card warn"><ul>{notes.map((n) => <li key={n}>{n}</li>)}</ul></div>;
 }
 
+type ExpenseLine = { category: string; note: string; amount: string };
+const BLANK_LINE: ExpenseLine = { category: '', note: '', amount: '' };
+
+// One payment or receipt can have several lines (e.g. nylon, cartons and tape
+// bought on the same day); each line is saved as its own expense.
 function ExpenseForm({ locations, storeId, rates, onSaved }: { locations: Location[]; storeId: string; rates: Rates; onSaved: (msg: string) => Promise<void> }) {
-  const [f, setF] = useState<{ spent_on: string; category: string; amount: string; currency: Currency; location_id: string; note: string }>({ spent_on: isoDay(new Date()), category: '', amount: '', currency: 'NGN', location_id: storeId || '', note: '' });
+  const [f, setF] = useState<{ spent_on: string; currency: Currency; location_id: string }>({ spent_on: isoDay(new Date()), currency: 'NGN', location_id: storeId || '' });
+  const [lines, setLines] = useState<ExpenseLine[]>([{ ...BLANK_LINE }]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const setLine = (i: number, k: keyof ExpenseLine) => (e: ChangeEvent<HTMLInputElement>) =>
+    setLines(lines.map((l, j) => (j === i ? { ...l, [k]: e.target.value } : l)));
   const currencies: Currency[] = ['NGN', ...new Set(locations.map((l) => l.currency).filter((c) => c !== 'NGN'))];
+  const filled = lines.filter((l) => l.category.trim() || l.amount !== '' || l.note.trim());
+  const total = filled.reduce((s, l) => s + (Number(l.amount) || 0), 0);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!f.category.trim()) { setErr('Say what the expense was.'); return; }
-    if (!(Number(f.amount) > 0)) { setErr('Enter an amount above 0.'); return; }
+    if (!filled.length) { setErr('Add at least one line.'); return; }
+    const bad = filled.findIndex((l) => !l.category.trim() || !(Number(l.amount) > 0));
+    if (bad >= 0) { setErr(`Line ${lines.indexOf(filled[bad]) + 1}: say what it was and enter an amount above 0.`); return; }
     setBusy(true); setErr('');
     try {
-      await saveExpense({ ...f, category: f.category.trim(), amount: Number(f.amount), location_id: f.location_id || null, note: f.note.trim() });
-      onSaved(`Added ${f.category.trim()}: ${money(f.amount, f.currency)}`);
+      for (const l of filled)
+        await saveExpense({ ...f, category: l.category.trim(), amount: Number(l.amount), location_id: f.location_id || null, note: l.note.trim() });
+      onSaved(filled.length === 1 ? `Added ${filled[0].category.trim()}: ${money(total, f.currency)}` : `Added ${filled.length} expenses: ${money(total, f.currency)}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
   };
 
   return (
     <form className="card sheet" onSubmit={save}>
       <div className="grid2">
-        <label>What
-          <input list="expense-cats" value={f.category} onChange={set('category')} placeholder="Rent, salaries, diesel…" required autoFocus />
-          <datalist id="expense-cats">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
-        </label>
         <label>Date<input type="date" value={f.spent_on} onChange={set('spent_on')} required /></label>
-        <label>Amount
-          <span className="money-in">
-            <select value={f.currency} onChange={set('currency')} aria-label="Currency">{currencies.map((c) => <option key={c} value={c}>{symbol(c)}</option>)}</select>
-            <input type="number" inputMode="decimal" min="0" step="0.01" value={f.amount} onChange={set('amount')} required />
-          </span>
-        </label>
         <label>For
           <select value={f.location_id} onChange={set('location_id')}>
             <option value="">Whole company</option>
             {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
         </label>
+        <label>Currency
+          <select value={f.currency} onChange={set('currency')}>{currencies.map((c) => <option key={c} value={c}>{symbol(c)} {c}</option>)}</select>
+        </label>
       </div>
-      <label>Note (optional)<input value={f.note} onChange={set('note')} placeholder="Receipt no., month covered" /></label>
+      <datalist id="expense-cats">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
+      {lines.map((l, i) => (
+        <div key={i} className="expense-line">
+          <label>What<input list="expense-cats" value={l.category} onChange={setLine(i, 'category')} placeholder="Packaging, rent, legal fees…" autoFocus={i === lines.length - 1} /></label>
+          <label>Details<input value={l.note} onChange={setLine(i, 'note')} placeholder="e.g. nylon bags 500, cartons, receipt no." /></label>
+          <label>Amount ({symbol(f.currency)})<input type="number" inputMode="decimal" min="0" step="0.01" value={l.amount} onChange={setLine(i, 'amount')} /></label>
+          {lines.length > 1 && <button type="button" className="ghost small" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>}
+        </div>
+      ))}
+      <div className="actions">
+        <button type="button" className="ghost" onClick={() => setLines([...lines, { ...BLANK_LINE, category: lines[lines.length - 1]?.category ?? '' }])}>Add another line</button>
+        {filled.length > 1 && <span className="muted">Total <b>{money(total, f.currency)}</b></span>}
+      </div>
+      <p className="muted small">Bottles, labels, shrink wrap and other materials you keep in stock: record them with <b>Receive stock</b> on the material instead, so they’re counted in your stock and in what each product costs. Recording them here as well would count them twice.</p>
       {f.currency !== 'NGN' && !rates[f.currency] && <p className="error small">No {symbol(f.currency)} rate is set yet, so this won't count until it is.</p>}
       {err && <p className="error">{err}</p>}
-      <div className="actions"><button disabled={busy}>{busy ? 'Saving…' : 'Save expense'}</button></div>
+      <div className="actions"><button disabled={busy}>{busy ? 'Saving…' : filled.length > 1 ? `Save ${filled.length} expenses` : 'Save expense'}</button></div>
     </form>
   );
 }

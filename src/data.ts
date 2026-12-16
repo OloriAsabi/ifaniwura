@@ -188,3 +188,29 @@ export const loadPurchases = async (from: Date, to: Date) => unwrap<Movement[]>(
   .from('stock_movements')
   .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
   .eq('kind', 'receive').gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));
+
+// ── Product photos ──
+const PHOTOS = 'product-images';
+
+// Shrink a phone photo before upload: at most 1000px on its longest side, JPEG.
+async function shrink(file: File, max = 1000): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('Could not read that picture'))), 'image/jpeg', 0.85));
+}
+
+export async function uploadProductPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error('Choose a picture (JPEG, PNG or WebP).');
+  const path = `${crypto.randomUUID()}.jpg`;
+  unwrap(await supabase.storage.from(PHOTOS).upload(path, await shrink(file), { contentType: 'image/jpeg', cacheControl: '31536000' }));
+  return supabase.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl;
+}
+
+// Best effort: a photo left behind only takes a little space.
+export async function removeProductPhoto(url: string | null | undefined): Promise<void> {
+  const path = url?.split(`/${PHOTOS}/`)[1];
+  if (path) await supabase.storage.from(PHOTOS).remove([decodeURIComponent(path)]);
+}

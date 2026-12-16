@@ -130,6 +130,9 @@ create index if not exists products_name_idx on public.products (lower(name));
 -- Naira per unit of a foreign currency, set by the owner. Each sale and each
 -- expense keeps the rate of its day, so changing the rate never rewrites past
 -- profit.
+-- A photo of the product or material (a public link in Storage, see the end).
+alter table public.products add column if not exists image_url text;
+
 create table if not exists public.exchange_rates (
   currency     text primary key check (currency in ('GBP', 'USD', 'EUR')),
   ngn_per_unit numeric(14, 4) not null check (ngn_per_unit > 0),
@@ -982,6 +985,29 @@ create policy "owner reads the patient log" on public.patient_access_log
   for select to authenticated using (public.is_owner());
 
 grant execute on function public.log_patient_view(uuid) to authenticated;
+
+-- ── Product photos ─────────────────────────────────────────────────────────
+-- A public Storage bucket: anyone with a photo's link can see it (they show in
+-- the app and on nothing private), but only an owner can add, replace or remove
+-- one. Skipped where Supabase Storage isn't present (the local tests).
+do $$
+begin
+  if to_regclass('storage.buckets') is null then return; end if;
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('product-images', 'product-images', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+  on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+  drop policy if exists "owner adds product photos" on storage.objects;
+  create policy "owner adds product photos" on storage.objects
+    for insert to authenticated with check (bucket_id = 'product-images' and public.is_owner());
+  drop policy if exists "owner replaces product photos" on storage.objects;
+  create policy "owner replaces product photos" on storage.objects
+    for update to authenticated using (bucket_id = 'product-images' and public.is_owner())
+    with check (bucket_id = 'product-images' and public.is_owner());
+  drop policy if exists "owner removes product photos" on storage.objects;
+  create policy "owner removes product photos" on storage.objects
+    for delete to authenticated using (bucket_id = 'product-images' and public.is_owner());
+end $$;
 
 -- ── API access ─────────────────────────────────────────────────────────────
 -- Newer Supabase projects no longer expose new tables to the API by default,

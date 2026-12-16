@@ -46,6 +46,7 @@ export interface Product {
   sell_price_gbp: number;
   reorder_level: number;
   active: boolean;
+  image_url?: string | null;
   created_at: string;
 }
 

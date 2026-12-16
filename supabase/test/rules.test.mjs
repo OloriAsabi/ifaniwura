@@ -53,6 +53,10 @@ console.log('Products');
 let P;
 await ok('owner adds product', async () => { P = (await as(U.owner, `insert into products (sku, name, cost_price, sell_price, sell_price_gbp, reorder_level) values ('SOAP-1','Black soap',800,1500,6,3) returning id`)).rows[0].id; });
 await refused('staff adds product', () => as(U.lagos, `insert into products (sku, name) values ('X','x')`), /row-level security/);
+await ok('owner sets a product photo', async () => {
+  await as(U.owner, `update products set image_url = 'https://x.supabase.co/storage/v1/object/public/product-images/a.jpg' where id = $1`, [P]);
+});
+await refused('staff changes a product photo', () => as(U.lagos, `update products set image_url = null where id = $1`, [P]));
 await refused('staff edits price', () => as(U.lagos, `update products set sell_price = 1 where id = $1`, [P]));
 await refused('duplicate SKU', () => as(U.owner, `insert into products (sku, name) values ('SOAP-1','dup')`), /duplicate key/);
 

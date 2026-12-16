@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { lowStores, money, num, qty } from '../format';
+import { Thumb } from './Product';
 import type { ItemKind, PageProps, StockItem } from '../types';
 
 export default function Stock({ stock, locations, store, storeId }: PageProps) {
@@ -73,6 +74,7 @@ export default function Stock({ stock, locations, store, storeId }: PageProps) {
             return (
               <li key={p.id}>
                 <button className="row" onClick={() => navigate(`/product/${p.id}`)}>
+                  <Thumb src={p.image_url} />
                   <span className="row-main">
                     <span className="name">{p.name}</span>
                     <span className="meta">{p.sku}{p.category ? ` · ${p.category}` : ''}</span>

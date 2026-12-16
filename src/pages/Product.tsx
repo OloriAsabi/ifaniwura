@@ -56,6 +56,7 @@ export default function Product({ stock, locations, storeId, transfers, refresh,
     <>
       <p><Link to="/stock">← All stock</Link></p>
       <section className="hero card">
+        {product.image_url && <img className="hero-photo" src={product.image_url} alt={product.name} />}
         <div>
           <h1>{product.name}</h1>
           <p className="meta">{isMaterial ? 'Material · ' : ''}{product.sku}{product.category ? ` · ${product.category}` : ''}{!product.active ? ' · archived' : ''}</p>
@@ -425,4 +426,11 @@ function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }: Form
       </div>
     </form>
   );
+}
+
+// A product photo, or an empty tile so rows line up.
+export function Thumb({ src, small }: { src?: string | null; small?: boolean }) {
+  return src
+    ? <img className={`thumb${small ? ' sm' : ''}`} src={src} alt="" loading="lazy" />
+    : <span className={`thumb empty${small ? ' sm' : ''}`} aria-hidden="true" />;
 }
