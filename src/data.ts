@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import type {
   AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
-  FeedbackFields, Patient, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
+  FeedbackFields, Patient, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -214,3 +214,35 @@ export async function removeProductPhoto(url: string | null | undefined): Promis
   const path = url?.split(`/${PHOTOS}/`)[1];
   if (path) await supabase.storage.from(PHOTOS).remove([decodeURIComponent(path)]);
 }
+
+// ── Special requests ──
+export const loadRequests = async () => unwrap<SpecialRequest[]>(await supabase
+  .from('special_requests').select('*, locations(name), request_payments(amount)')
+  .order('created_at', { ascending: false }).limit(500));
+
+export const loadRequest = async (id: string) => {
+  const [r, p] = await Promise.all([
+    supabase.from('special_requests').select('*, locations(name), profiles(full_name)').eq('id', id).maybeSingle(),
+    supabase.from('request_payments').select('*, profiles(full_name)').eq('request_id', id).order('paid_on').order('created_at'),
+  ]);
+  return { request: unwrap<SpecialRequest | null>(r), payments: unwrap<RequestPayment[]>(p) };
+};
+
+export const saveRequest = async (fields: RequestFields, id?: string) => id
+  ? unwrap<SpecialRequest>(await supabase.from('special_requests').update(fields).eq('id', id).select().single())
+  : unwrap<SpecialRequest>(await supabase.from('special_requests').insert(fields).select().single());
+
+export const setRequestStatus = async (id: string, status: SpecialRequest['status']) =>
+  unwrap<null>(await supabase.from('special_requests').update({ status }).eq('id', id));
+
+export const deleteRequest = async (id: string) => unwrap<null>(await supabase.from('special_requests').delete().eq('id', id));
+
+export const addRequestPayment = async (p: Pick<RequestPayment, 'request_id' | 'amount' | 'paid_on' | 'method' | 'note'>) =>
+  unwrap<null>(await supabase.from('request_payments').insert(p));
+
+export const deleteRequestPayment = async (id: string) => unwrap<null>(await supabase.from('request_payments').delete().eq('id', id));
+
+// Money received for requests in a period, for Profit.
+export const loadRequestIncome = async (from: Date, to: Date) => unwrap<RequestPayment[]>(await supabase
+  .from('request_payments').select('id, amount, paid_on, fx_rate, special_requests(location_id, currency)')
+  .gte('paid_on', day(from)).lt('paid_on', day(to)));

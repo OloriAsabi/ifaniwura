@@ -82,6 +82,14 @@ The **Patients** tab holds the clinic's registration and health records: details
 - **Client feedback:** each patient's page has their own feedback form link (from the sheet's *Client Feedback Link* column), to copy or send on WhatsApp. Their answers appear under **Client feedback**, flagged when they report a side effect or ask for a call.
 - **Import from Google Forms:** works with the registration, treatment & follow-up and client feedback forms, including each tab of the combined *Herbal Clinic Records* sheet (download each tab as its own CSV). Dates may be day-first (18/11/2026). Open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Forms**. Import registrations first; follow-ups find their patient by ID, or by name for a patient with no ID yet (the ID is then saved). Responses already imported are skipped. Delete the downloaded file afterwards.
 
+## Special requests
+
+**Requests** tracks custom orders (a mixture, oil or spiritual item made for one client) and spiritual services (readings, prayers, cleansings):
+- Record what was asked for, the client, the store, the price and when it's due or booked. Take a deposit when you record it.
+- Move it along: **Requested → In progress → Ready → Done** (or cancel). **WhatsApp the client** sends a ready-for-collection message or a booking confirmation, with any balance due.
+- Record each payment (deposit, balance) with its date. Money received shows on **Profit** under *Custom orders & services*, in the month it was paid.
+- Staff see their own store's requests; the owner sees all. Only the owner deletes a request or a payment.
+
 ## Purchases
 
 **Profit → Purchases** totals everything recorded as **Received** in the chosen period: how much of each item was bought, in how many deliveries, and what it cost. Enter the cost with each delivery (product → **Receive stock**) so the totals are right.

@@ -272,12 +272,34 @@ await ok('owner deletes a patient and their visits', async () => {
   eq((await as(U.owner, `select action from patient_access_log where patient_id = $1 order by id desc limit 1`, [PT])).rows[0].action, 'deleted');
 });
 
+console.log('Special requests');
+let RQ;
+await ok('Lagos staff take a custom order with a deposit', async () => {
+  RQ = (await one(U.lagos, `insert into special_requests (kind, title, client_name, location_id, price) values ('order', 'Custom oil blend', 'Kemi', $1, 25000) returning id`, [loc.Lagos])).id;
+  await as(U.lagos, `insert into request_payments (request_id, amount, method) values ($1, 10000, 'transfer')`, [RQ]);
+  eq(Number((await one(U.lagos, `select fx_rate from request_payments where request_id = $1`, [RQ])).fx_rate), 1);
+});
+await ok('Lagos staff move the order along', async () => { await as(U.lagos, `update special_requests set status = 'ready' where id = $1`, [RQ]); });
+await refused('UK staff take a request for Lagos', () => as(U.uk, `insert into special_requests (title, client_name, location_id) values ('x', 'y', $1)`, [loc.Lagos]), /row-level security/);
+await ok('UK staff see no Lagos requests or payments', async () => {
+  eq((await as(U.uk, `select 1 from special_requests`)).rows.length, 0);
+  eq((await as(U.uk, `select 1 from request_payments`)).rows.length, 0);
+});
+await refused('UK staff record a payment on a Lagos request', () => as(U.uk, `insert into request_payments (request_id, amount) values ($1, 5)`, [RQ]), /row-level security/);
+await refused('an unknown status', () => as(U.lagos, `update special_requests set status = 'lost' where id = $1`, [RQ]), /check constraint/);
+await refused('staff remove a payment', () => as(U.lagos, `delete from request_payments where request_id = $1`, [RQ]));
+await refused('staff delete a request', () => as(U.lagos, `delete from special_requests where id = $1`, [RQ]));
+await ok('owner sees the request and its payment', async () => {
+  eq((await as(U.owner, `select 1 from special_requests`)).rows.length, 1);
+  eq((await as(U.owner, `select 1 from request_payments`)).rows.length, 1);
+});
+
 console.log('Strangers');
 await ok('an unassigned new account reads its own profile only', async () => {
   const r = await as(U.stranger, `select id from profiles`); eq(r.rows.length, 1);
 });
 await ok('an unassigned new account reads no products, stock or stores', async () => {
-  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_access_log'])
+  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_access_log', 'special_requests', 'request_payments'])
     eq((await as(U.stranger, `select 1 from ${t}`)).rows.length, 0);
 });
 await refused('an unassigned new account records a sale', () => sell(U.stranger, 'UK', [[P, 1]]), /own store/);

@@ -314,3 +314,40 @@ export interface PatientFeedback {
   created_at: string;
 }
 export type FeedbackFields = Omit<PatientFeedback, 'id' | 'patient_id' | 'created_at' | 'source_ref'>;
+
+// ── Special requests: custom orders and spiritual services ──
+export type RequestKind = 'order' | 'service';
+export type RequestStatus = 'requested' | 'in_progress' | 'ready' | 'done' | 'cancelled';
+export interface RequestPayment {
+  id: string;
+  request_id: string;
+  amount: number;
+  paid_on: string;
+  method: PaymentMethod;
+  fx_rate: number | null;
+  note: string;
+  created_at: string;
+  profiles?: { full_name: string } | null;
+  special_requests?: { location_id: string; currency: Currency } | null;
+}
+export interface SpecialRequest {
+  id: string;
+  ref: number;
+  kind: RequestKind;
+  title: string;
+  details: string;
+  client_name: string;
+  client_phone: string;
+  location_id: string;
+  due_at: string | null;
+  price: number;
+  currency: Currency;
+  status: RequestStatus;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  locations?: { name: string } | null;
+  profiles?: { full_name: string } | null;
+  request_payments?: Pick<RequestPayment, 'amount'>[];
+}
+export type RequestFields = Pick<SpecialRequest, 'kind' | 'title' | 'details' | 'client_name' | 'client_phone' | 'location_id' | 'due_at' | 'price' | 'currency' | 'status' | 'notes'>;

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteExpense, loadExpenses, loadProfit, loadPurchases, saveExpense, saveRate } from '../data';
+import { deleteExpense, loadExpenses, loadProfit, loadPurchases, loadRequestIncome, saveExpense, saveRate } from '../data';
 import { friendlyError, money, moneyWhole, num, pct, qty, symbol } from '../format';
 import { toCsv, download } from '../csv';
-import type { Currency, Expense, Location, Movement, PageProps, ProfitLine } from '../types';
+import type { Currency, Expense, Location, Movement, PageProps, ProfitLine, RequestPayment } from '../types';
 
 type PeriodKey = 'month' | 'last' | 'quarter' | 'year' | 'custom';
 type Rates = PageProps['rates'];
@@ -27,6 +27,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
   const [lines, setLines] = useState<ProfitLine[] | null>(null);
   const [expenses, setExpenses] = useState<Expense[] | null>(null);
   const [purchases, setPurchases] = useState<Movement[] | null>(null);
+  const [requestPay, setRequestPay] = useState<RequestPayment[] | null>(null);
   const [err, setErr] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -43,12 +44,12 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     if (!(from < to)) { setErr('The start date must be before the end date.'); return; }
     setErr('');
     try {
-      const [l, e, b] = await Promise.all([loadProfit(from, to), loadExpenses(from, to), loadPurchases(from, to)]);
-      setLines(l); setExpenses(e); setPurchases(b);
+      const [l, e, b, q] = await Promise.all([loadProfit(from, to), loadExpenses(from, to), loadPurchases(from, to), loadRequestIncome(from, to)]);
+      setLines(l); setExpenses(e); setPurchases(b); setRequestPay(q);
     } catch (e) { setErr(friendlyError(e)); }
   }, [from, to]);
 
-  useEffect(() => { setLines(null); setExpenses(null); load(); }, [load]);
+  useEffect(() => { setLines(null); setExpenses(null); setRequestPay(null); load(); }, [load]);
 
   const byId = useMemo(() => Object.fromEntries((stock ?? []).map((p) => [p.id, p])), [stock]);
   const rateFor = (cur: Currency): number | null => (cur === 'NGN' ? 1 : rates[cur] ?? null);
@@ -67,6 +68,11 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
       return { ...e, ngn: rate == null ? null : Number(e.amount) * rate };
     });
     const sum = <T,>(list: T[], k: keyof T) => list.reduce((s, x) => s + ((x[k] as number | null) ?? 0), 0);
+    // Money received for custom orders and services, in ₦ at the rate of the day it was paid.
+    const reqs = (requestPay ?? []).filter((p) => !storeId || p.special_requests?.location_id === storeId).map((p) => {
+      const rate = p.fx_rate != null ? Number(p.fx_rate) : rateFor(p.special_requests?.currency ?? 'NGN');
+      return { location_id: p.special_requests?.location_id ?? '', ngn: rate == null ? null : Number(p.amount) * rate };
+    });
 
     const productMap: Record<string, Tally> = {};
     for (const l of sales) {
@@ -80,7 +86,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
       const s = sales.filter((l) => l.location_id === loc.id);
       const lo = losses.filter((l) => l.location_id === loc.id);
       const ex = exp.filter((e) => e.location_id === loc.id);
-      const revenue = sum(s, 'revenue'), cost = sum(s, 'cost'), lost = sum(lo, 'cost'), over = sum(ex, 'ngn');
+      const revenue = sum(s, 'revenue') + sum(reqs.filter((q) => q.location_id === loc.id), 'ngn'), cost = sum(s, 'cost'), lost = sum(lo, 'cost'), over = sum(ex, 'ngn');
       return { loc, revenue, cost, lost, over, net: revenue - cost - lost - over };
     });
     const companyOver = sum(exp.filter((e) => !e.location_id), 'ngn');
@@ -93,9 +99,10 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     const overByCat = Object.entries(exp.reduce((m, e) => { m[e.category] = (m[e.category] ?? 0) + (e.ngn ?? 0); return m; }, {} as Record<string, number>))
       .sort((a, b) => b[1] - a[1]);
 
+    const income = sum(reqs, 'ngn');
     const revenue = sum(sales, 'revenue'), cogs = sum(sales, 'cost'), lost = sum(losses, 'cost'), over = sum(exp, 'ngn');
     return {
-      revenue, cogs, gross: revenue - cogs, lost, over, net: revenue - cogs - lost - over,
+      revenue, cogs, gross: revenue - cogs, lost, over, income, net: revenue + income - cogs - lost - over,
       units: sum(sales.filter((l) => l.kind === 'sale'), 'units'),
       products, storeRows, companyOver, lossRows, overByCat, exp,
       unpriced: sum(sales, 'unpriced'),
@@ -103,7 +110,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
       noCost: products.filter((p) => p.units > 0 && p.cost <= 0).map((p) => p.item?.name ?? '?'),
       expNoRate: exp.filter((e) => e.ngn == null).length,
     };
-  }, [lines, expenses, storeId, locations, byId, rates]);
+  }, [lines, expenses, requestPay, storeId, locations, byId, rates]);
 
   const exportCsv = () => r && download(`ifaniwura-profit-${isoDay(from)}-to-${isoDay(new Date(to.getTime() - 1))}${store ? '-' + store.name.toLowerCase() : ''}.csv`, toCsv(r.products, [
     { label: 'SKU', get: (p) => p.item?.sku },
@@ -143,6 +150,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
           <div><b>{moneyWhole(r.revenue)}</b><span>Sales · {num(r.units)} items</span></div>
           <div><b>{moneyWhole(r.cogs)}</b><span>Cost of what was sold</span></div>
           <div><b>{moneyWhole(r.gross)}</b><span>Gross profit · {pct(r.gross, r.revenue)} margin</span></div>
+          <div><b>{moneyWhole(r.income)}</b><span>Custom orders &amp; services received</span></div>
           <div><b>{moneyWhole(r.lost)}</b><span>Damaged, lost &amp; count corrections</span></div>
           <div><b>{moneyWhole(r.over)}</b><span>Overheads</span></div>
           <div className={`net ${r.net < 0 ? 'hot' : 'good'}`}><b>{moneyWhole(r.net)}</b><span>{r.net < 0 ? 'Net loss' : 'Net profit'}</span></div>
@@ -153,12 +161,12 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
             <h2>By store</h2>
             <div className="scroll">
               <table className="stack">
-                <thead><tr><th>Store</th><th className="r">Sales</th><th className="r">Cost of goods</th><th className="r">Losses</th><th className="r">Overheads</th><th className="r">Net</th></tr></thead>
+                <thead><tr><th>Store</th><th className="r">Sales &amp; requests</th><th className="r">Cost of goods</th><th className="r">Losses</th><th className="r">Overheads</th><th className="r">Net</th></tr></thead>
                 <tbody>
                   {r.storeRows.map((s) => (
                     <tr key={s.loc.id}>
                       <td data-l="Store">{s.loc.name}</td>
-                      <td data-l="Sales" className="r">{money(s.revenue)}</td>
+                      <td data-l="Sales &amp; requests" className="r">{money(s.revenue)}</td>
                       <td data-l="Cost of goods" className="r">{money(s.cost)}</td>
                       <td data-l="Losses" className="r">{money(s.lost)}</td>
                       <td data-l="Overheads" className="r">{money(s.over)}</td>
@@ -259,7 +267,8 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
             <li><b>Cost of what was sold</b> uses each item's average cost on the day it sold. For things you make, that is the materials used (at what you paid for them) plus the labour and other costs entered for the batch, divided by how many were made.</li>
             <li><b>Losses</b> are damaged or lost stock and count corrections, at cost. Materials used in production are not a loss: their cost moves into the products made.</li>
             <li><b>Overheads</b> are the running costs you add here. Don't add a cost here that you already entered as labour on a batch, or it is counted twice.</li>
-            <li><b>Net profit</b> = sales − cost of what was sold − losses − overheads.</li>
+            <li><b>Custom orders &amp; services</b> = payments received for special requests in the period (deposits and balances, on the day they were paid).</li>
+            <li><b>Net profit</b> = sales + custom orders &amp; services − cost of what was sold − losses − overheads. Materials used for a custom order count when they’re recorded, e.g. as a batch or as damaged/used stock.</li>
           </ul>
         </details>
       </>}

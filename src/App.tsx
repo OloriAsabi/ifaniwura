@@ -14,6 +14,7 @@ import Profit from './pages/Profit';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
 import Patients from './pages/Patients';
+import Requests from './pages/Requests';
 import Patient from './pages/Patient';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary';
@@ -144,6 +145,7 @@ export default function App() {
     ['stock', 'Stock'],
     ['sell', 'Sell'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
+    ['requests', 'Requests'],
     ['activity', 'Activity'],
     ...(canSeePatients ? [['patients', 'Patients']] as [string, string][] : []),
     ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
@@ -181,6 +183,7 @@ export default function App() {
             <Route path="/receipt/:id" element={<Receipt />} />
             <Route path="/transfers" element={<Transfers {...ctx} />} />
             <Route path="/activity" element={<Activity {...ctx} />} />
+            <Route path="/requests/:id?" element={<Requests {...ctx} />} />
             <Route path="/profit" element={ownerOnly(<Profit {...ctx} />)} />
             <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
             <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />

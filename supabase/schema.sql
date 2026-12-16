@@ -986,6 +986,90 @@ create policy "owner reads the patient log" on public.patient_access_log
 
 grant execute on function public.log_patient_view(uuid) to authenticated;
 
+-- ── Special requests ───────────────────────────────────────────────────────
+-- Custom orders (a mixture, oil or spiritual item made for one client) and
+-- spiritual services (readings, prayers, cleansings), tracked from request to
+-- done. Money comes in as dated payments (deposit, balance), so it counts as
+-- income in the month it was received. Staff work with their own store's
+-- requests; the owner with every store's.
+create table if not exists public.special_requests (
+  id           uuid primary key default gen_random_uuid(),
+  ref          bigint generated always as identity,
+  kind         text not null default 'order' check (kind in ('order', 'service')),
+  title        text not null check (length(trim(title)) > 0),
+  details      text not null default '',
+  client_name  text not null check (length(trim(client_name)) > 0),
+  client_phone text not null default '',
+  location_id  uuid not null references public.locations (id),
+  due_at       timestamptz,
+  price        numeric(14, 2) not null default 0 check (price >= 0),
+  currency     text not null default 'NGN' check (currency in ('NGN', 'GBP', 'USD', 'EUR')),
+  status       text not null default 'requested' check (status in ('requested', 'in_progress', 'ready', 'done', 'cancelled')),
+  notes        text not null default '',
+  created_by   uuid not null references public.profiles (id) default auth.uid(),
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create index if not exists special_requests_open_idx on public.special_requests (status, due_at);
+
+drop trigger if exists special_requests_touch on public.special_requests;
+create trigger special_requests_touch before update on public.special_requests
+  for each row execute function public.touch_updated_at();
+
+create table if not exists public.request_payments (
+  id          uuid primary key default gen_random_uuid(),
+  request_id  uuid not null references public.special_requests (id) on delete cascade,
+  amount      numeric(14, 2) not null check (amount > 0),
+  paid_on     date not null default current_date,
+  method      text not null default 'cash' check (method in ('cash', 'transfer', 'card', 'other')),
+  fx_rate     numeric(14, 4),
+  note        text not null default '',
+  created_by  uuid not null references public.profiles (id) default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists request_payments_paid_idx on public.request_payments (paid_on);
+
+-- The ₦ value of the request's currency on the day, so profit never moves later.
+create or replace function public.stamp_request_payment()
+returns trigger language plpgsql as $$
+begin
+  new.fx_rate := public.ngn_rate((select currency from public.special_requests where id = new.request_id));
+  return new;
+end $$;
+
+drop trigger if exists request_payment_rate on public.request_payments;
+create trigger request_payment_rate before insert on public.request_payments
+  for each row execute function public.stamp_request_payment();
+
+alter table public.special_requests enable row level security;
+alter table public.request_payments enable row level security;
+
+drop policy if exists "store reads requests" on public.special_requests;
+create policy "store reads requests" on public.special_requests
+  for select to authenticated using (public.can_work_at(location_id));
+drop policy if exists "store adds requests" on public.special_requests;
+create policy "store adds requests" on public.special_requests
+  for insert to authenticated with check (public.can_work_at(location_id) and created_by = auth.uid());
+drop policy if exists "store updates requests" on public.special_requests;
+create policy "store updates requests" on public.special_requests
+  for update to authenticated using (public.can_work_at(location_id)) with check (public.can_work_at(location_id));
+drop policy if exists "owner deletes requests" on public.special_requests;
+create policy "owner deletes requests" on public.special_requests
+  for delete to authenticated using (public.is_owner());
+
+drop policy if exists "store reads request payments" on public.request_payments;
+create policy "store reads request payments" on public.request_payments
+  for select to authenticated using (exists (select 1 from public.special_requests r where r.id = request_id and public.can_work_at(r.location_id)));
+drop policy if exists "store records request payments" on public.request_payments;
+create policy "store records request payments" on public.request_payments
+  for insert to authenticated with check (created_by = auth.uid()
+    and exists (select 1 from public.special_requests r where r.id = request_id and public.can_work_at(r.location_id)));
+drop policy if exists "owner removes request payments" on public.request_payments;
+create policy "owner removes request payments" on public.request_payments
+  for delete to authenticated using (public.is_owner());
+
 -- ── Product photos ─────────────────────────────────────────────────────────
 -- A public Storage bucket: anyone with a photo's link can see it (they show in
 -- the app and on nothing private), but only an owner can add, replace or remove
