@@ -77,7 +77,13 @@ The **Patients** tab holds the clinic's registration and health records: details
 
 - Only the owner, and staff you mark **Patients: allowed** under **Team**, can see it.
 - Every record opened, added, changed or deleted is written to the **Access log** (owner only). Nobody can edit the log.
-- **Import from Google Form:** open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Form**. Responses already imported are skipped, so you can import the whole sheet again later. Delete the downloaded file afterwards.
+- Each patient can have a **patient ID** (HC-0001…). New patients get the next free one.
+- **Treatments & follow-ups:** remedies given (form, dosage, frequency, batch), then how the client responds (severity 0–10, side effects, feedback) and the next appointment. Upcoming appointments are listed at the top of **Patients**.
+- **Import from Google Forms:** works with both the registration form and the treatment & follow-up form. Open the form → **Responses → View in Sheets → File → Download → CSV**, then **Patients → Import from Google Forms**. Import registrations first; follow-ups find their patient by ID, or by name for a patient with no ID yet (the ID is then saved). Responses already imported are skipped. Delete the downloaded file afterwards.
+
+## Purchases
+
+**Profit → Purchases** totals everything recorded as **Received** in the chosen period: how much of each item was bought, in how many deliveries, and what it cost. Enter the cost with each delivery (product → **Receive stock**) so the totals are right.
 
 ## Receipts
 

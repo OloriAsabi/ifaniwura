@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import type {
   AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
-  Patient, PatientFields, PatientLogEntry, PatientVisit, VisitFields,
+  Patient, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -123,12 +123,14 @@ export const loadPatients = async () => unwrap<Patient[]>(await supabase
   .from('patients').select('*').order('full_name'));
 
 export const loadPatient = async (id: string) => {
-  const [p, v] = await Promise.all([
+  const [p, v, t] = await Promise.all([
     supabase.from('patients').select('*').eq('id', id).maybeSingle(),
     supabase.from('patient_visits').select('*, profiles(full_name)').eq('patient_id', id)
       .order('visit_date', { ascending: false }).order('created_at', { ascending: false }),
+    supabase.from('patient_treatments').select('*, profiles(full_name)').eq('patient_id', id)
+      .order('visit_date', { ascending: false }).order('created_at', { ascending: false }),
   ]);
-  return { patient: unwrap<Patient | null>(p), visits: unwrap<PatientVisit[]>(v) };
+  return { patient: unwrap<Patient | null>(p), visits: unwrap<PatientVisit[]>(v), treatments: unwrap<PatientTreatment[]>(t) };
 };
 
 // Opening a record is written to the access log.
@@ -156,3 +158,27 @@ export const loadPatientLog = async (limit = 100) => unwrap<PatientLogEntry[]>(a
 
 export const importPatients = async (rows: PatientFields[]) =>
   rows.length ? unwrap<Patient[]>(await supabase.from('patients').insert(rows).select()) : [];
+
+export const saveTreatment = async (patientId: string, fields: TreatmentFields, id?: string) => id
+  ? unwrap<PatientTreatment>(await supabase.from('patient_treatments').update(fields).eq('id', id).select().single())
+  : unwrap<PatientTreatment>(await supabase.from('patient_treatments').insert({ ...fields, patient_id: patientId }).select().single());
+
+export const deleteTreatment = async (id: string) => unwrap<null>(await supabase.from('patient_treatments').delete().eq('id', id));
+
+export const importTreatments = async (rows: (TreatmentFields & { patient_id: string; source_ref: string })[]) =>
+  unwrap<null>(await supabase.from('patient_treatments').upsert(rows, { onConflict: 'source_ref', ignoreDuplicates: true }));
+
+// Give imported patients the ID the follow-up form uses for them.
+export const setPatientNo = async (id: string, patientNo: string) =>
+  unwrap<null>(await supabase.from('patients').update({ patient_no: patientNo }).eq('id', id));
+
+// Follow-up appointments from today on, soonest first.
+export const loadUpcoming = async () => unwrap<PatientTreatment[]>(await supabase
+  .from('patient_treatments').select('id, patient_id, next_appointment, next_step, patients(full_name, patient_no)')
+  .gte('next_appointment', new Date().toLocaleDateString('en-CA')).order('next_appointment').limit(30));
+
+// Stock bought in a period: every "Received" line, with its unit cost.
+export const loadPurchases = async (from: Date, to: Date) => unwrap<Movement[]>(await supabase
+  .from('stock_movements')
+  .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
+  .eq('kind', 'receive').gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));

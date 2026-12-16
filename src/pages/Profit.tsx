@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteExpense, loadExpenses, loadProfit, saveExpense, saveRate } from '../data';
+import { deleteExpense, loadExpenses, loadProfit, loadPurchases, saveExpense, saveRate } from '../data';
 import { friendlyError, money, moneyWhole, num, pct, qty, symbol } from '../format';
 import { toCsv, download } from '../csv';
-import type { Currency, Expense, Location, PageProps, ProfitLine } from '../types';
+import type { Currency, Expense, Location, Movement, PageProps, ProfitLine } from '../types';
 
 type PeriodKey = 'month' | 'last' | 'quarter' | 'year' | 'custom';
 type Rates = PageProps['rates'];
@@ -26,6 +26,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
   const [custom, setCustom] = useState(() => ({ from: isoDay(startOfMonth(new Date())), to: isoDay(new Date()) }));
   const [lines, setLines] = useState<ProfitLine[] | null>(null);
   const [expenses, setExpenses] = useState<Expense[] | null>(null);
+  const [purchases, setPurchases] = useState<Movement[] | null>(null);
   const [err, setErr] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -42,8 +43,8 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     if (!(from < to)) { setErr('The start date must be before the end date.'); return; }
     setErr('');
     try {
-      const [l, e] = await Promise.all([loadProfit(from, to), loadExpenses(from, to)]);
-      setLines(l); setExpenses(e);
+      const [l, e, b] = await Promise.all([loadProfit(from, to), loadExpenses(from, to), loadPurchases(from, to)]);
+      setLines(l); setExpenses(e); setPurchases(b);
     } catch (e) { setErr(friendlyError(e)); }
   }, [from, to]);
 
@@ -218,6 +219,8 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
           <p className="muted small">Damaged or lost stock, and count corrections, at cost. A correction that found extra stock shows as a negative loss.</p>
         </>}
 
+        <Purchases moves={(purchases ?? []).filter((m) => !storeId || m.location_id === storeId)} />
+
         <div className="head-row">
           <h2>Overheads</h2>
           <button className={adding ? 'ghost' : ''} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add an expense'}</button>
@@ -351,5 +354,50 @@ function RateBox({ currencies, rates, onSaved }: { currencies: Currency[]; rates
       ))}
       {err && <p className="error">{err}</p>}
     </section>
+  );
+}
+
+// Everything bought in the period ("Received" stock), totalled per item.
+function Purchases({ moves }: { moves: Movement[] }) {
+  const rows = useMemo(() => {
+    const m = new Map<string, { name: string; sku: string; unit: string; qty: number; spent: number; deliveries: number; unpriced: number }>();
+    for (const mv of moves) {
+      const r = m.get(mv.product_id) ?? { name: mv.products?.name ?? '', sku: mv.products?.sku ?? '', unit: mv.products?.unit ?? '', qty: 0, spent: 0, deliveries: 0, unpriced: 0 };
+      r.qty += Number(mv.quantity); r.deliveries += 1;
+      if (mv.unit_price == null) r.unpriced += 1; else r.spent += Number(mv.quantity) * Number(mv.unit_cost ?? 0);
+      m.set(mv.product_id, r);
+    }
+    return [...m.values()].sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
+  }, [moves]);
+  const total = rows.reduce((s, r) => s + r.spent, 0);
+  const unpriced = rows.reduce((s, r) => s + r.unpriced, 0);
+
+  return (
+    <>
+      <h2>Purchases</h2>
+      {rows.length === 0 ? <p className="muted">No stock received in this period. Record deliveries with “Receive stock” on a product or material.</p> : (
+        <>
+          <div className="scroll">
+            <table className="stack">
+              <thead><tr><th>Item</th><th>SKU</th><th className="r">Bought</th><th className="r">Deliveries</th><th className="r">Spent (₦)</th><th className="r">Average per unit</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.sku}>
+                    <td data-l="Item">{r.name}</td>
+                    <td data-l="SKU">{r.sku}</td>
+                    <td data-l="Bought" className="r">{num(r.qty)} {r.unit}</td>
+                    <td data-l="Deliveries" className="r">{num(r.deliveries)}</td>
+                    <td data-l="Spent (₦)" className="r">{money(r.spent)}</td>
+                    <td data-l="Average per unit" className="r">{r.qty > 0 && r.unpriced === 0 ? money(r.spent / r.qty) : '—'}</td>
+                  </tr>
+                ))}
+                <tr><td colSpan={4}><b>Total</b></td><td className="r"><b>{money(total)}</b></td><td /></tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">Stock recorded as “Received” in this period, at the cost entered with each delivery.{unpriced ? ` ${num(unpriced)} deliveries had no cost entered and count as ₦0 here.` : ''}</p>
+        </>
+      )}
+    </>
   );
 }

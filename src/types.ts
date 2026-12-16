@@ -200,6 +200,7 @@ export interface PageProps {
 // ── Patients (health records; owner and allowed staff only) ──
 export interface Patient {
   id: string;
+  patient_no: string | null;
   full_name: string;
   age: number | null;
   gender: string;
@@ -254,3 +255,33 @@ export interface PatientLogEntry {
   at: string;
   profiles?: { full_name: string } | null;
 }
+
+export interface PatientTreatment {
+  id: string;
+  patient_id: string;
+  visit_date: string;
+  visit_type: string;
+  remedies: string;
+  remedy_form: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  batch_numbers: string;
+  quantity_given: string;
+  instructions: string;
+  practitioner: string;
+  days_since_start: number | null;
+  overall_response: string;
+  severity: number | null;
+  took_as_directed: string;
+  side_effects: boolean | null;
+  side_effects_notes: string;
+  client_feedback: string;
+  next_step: string;
+  next_appointment: string | null;
+  source_ref?: string | null;
+  created_at: string;
+  profiles?: { full_name: string } | null;
+  patients?: { full_name: string; patient_no: string | null } | null;
+}
+export type TreatmentFields = Omit<PatientTreatment, 'id' | 'patient_id' | 'created_at' | 'profiles' | 'patients' | 'source_ref'>;

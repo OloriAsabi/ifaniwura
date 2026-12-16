@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { deletePatient, deleteVisit, loadPatient, logPatientView, savePatient, saveVisit } from '../data';
+import { deletePatient, deleteTreatment, deleteVisit, loadPatient, logPatientView, savePatient, saveTreatment, saveVisit } from '../data';
 import { dateTime, friendlyError } from '../format';
-import type { PageProps, Patient as PatientRow, PatientFields, PatientVisit, VisitFields } from '../types';
+import type { PageProps, Patient as PatientRow, PatientFields, PatientTreatment, PatientVisit, TreatmentFields, VisitFields } from '../types';
 
 export const PRIVACY = 'Patient records are private health information. Open them only to care for the patient, and do not copy, photograph or share them. Every record you open or change is logged.';
 
@@ -10,10 +10,21 @@ const today = () => new Date().toLocaleDateString('en-CA');
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString() : '—');
 
 export const BLANK_PATIENT: PatientFields = {
-  full_name: '', age: null, gender: '', phone: '', address: '', occupation: '', next_of_kin: '',
+  patient_no: null, full_name: '', age: null, gender: '', phone: '', address: '', occupation: '', next_of_kin: '',
   genotype: '', blood_group: '', allergies: '', previous_surgeries: '', family_history: '', hereditary_conditions: '',
   consent: false, registered_on: today(), location_id: null,
 };
+const BLANK_TREATMENT: TreatmentFields = {
+  visit_date: today(), visit_type: '', remedies: '', remedy_form: '', dosage: '', frequency: '', duration: '', batch_numbers: '',
+  quantity_given: '', instructions: '', practitioner: '', days_since_start: null, overall_response: '', severity: null,
+  took_as_directed: '', side_effects: null, side_effects_notes: '', client_feedback: '', next_step: '', next_appointment: null,
+};
+const VISIT_TYPES = ['First treatment', 'Follow-up', 'Review', 'Refill'];
+const RESPONSES = ['Much better', 'Better', 'No change', 'Worse', 'Much worse'];
+const ADHERENCE = ['Yes, fully', 'Mostly', 'Partly', 'No'];
+const FREQUENCIES = ['Once daily', 'Twice daily', 'Three times daily', 'As needed'];
+const FORMS = ['Decoction (boiled)', 'Infusion (tea)', 'Powder', 'Capsule', 'Tincture', 'Ointment / cream', 'Oil', 'Soap'];
+
 const BLANK_VISIT: VisitFields = {
   visit_date: today(), weight_kg: '', symptoms: '', symptom_duration: '', diagnosis: '', medications: '', pregnant: '',
   blood_pressure: '', temperature: '', blood_sugar: '', lab_done: null, lab_tests: '', lab_results: '', lab_date: null, lab_name: '', notes: '',
@@ -24,13 +35,15 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const navigate = useNavigate();
   const [patient, setPatient] = useState<PatientRow | null | undefined>(undefined);
   const [visits, setVisits] = useState<PatientVisit[]>([]);
+  const [treatments, setTreatments] = useState<PatientTreatment[]>([]);
+  const [treatmentEdit, setTreatmentEdit] = useState<PatientTreatment | null>(null);
   const [err, setErr] = useState('');
-  const [editing, setEditing] = useState<'' | 'details' | 'visit'>('');
+  const [editing, setEditing] = useState<'' | 'details' | 'visit' | 'treatment'>('');
   const [visitEdit, setVisitEdit] = useState<PatientVisit | null>(null);
   const logged = useRef('');
 
   const load = async () => {
-    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); }
+    try { const r = await loadPatient(id); setPatient(r.patient); setVisits(r.visits); setTreatments(r.treatments); }
     catch (e) { setErr(friendlyError(e)); setPatient(null); }
   };
   useEffect(() => {
@@ -45,6 +58,11 @@ export default function Patient({ isOwner, notify }: PageProps) {
   const remove = async () => {
     if (!window.confirm(`Delete ${patient.full_name} and all their visits for good? This cannot be undone.`)) return;
     try { await deletePatient(patient.id); notify(`Deleted ${patient.full_name}'s record`); navigate('/patients'); }
+    catch (e) { setErr(friendlyError(e)); }
+  };
+  const removeTreatment = async (t: PatientTreatment) => {
+    if (!window.confirm(`Delete the treatment record of ${day(t.visit_date)}? This cannot be undone.`)) return;
+    try { await deleteTreatment(t.id); notify('Treatment record deleted'); await load(); }
     catch (e) { setErr(friendlyError(e)); }
   };
   const removeVisit = async (v: PatientVisit) => {
@@ -65,7 +83,7 @@ export default function Patient({ isOwner, notify }: PageProps) {
       ) : (
         <section className="card">
           <div className="head-row">
-            <h1>{patient.full_name}</h1>
+            <h1>{patient.full_name}{patient.patient_no ? <span className="muted"> · {patient.patient_no}</span> : null}</h1>
             <div className="actions tight">
               <button className="ghost small" onClick={() => setEditing('details')}>Edit details</button>
               {isOwner && <button className="ghost small" onClick={remove}>Delete</button>}
@@ -88,6 +106,45 @@ export default function Patient({ isOwner, notify }: PageProps) {
           </dl>
         </section>
       )}
+
+      <div className="head-row">
+        <h2>Treatments &amp; follow-ups</h2>
+        {editing !== 'treatment' && <button onClick={() => { setTreatmentEdit(null); setEditing('treatment'); }}>Record treatment</button>}
+      </div>
+      {editing === 'treatment' && (
+        <TreatmentForm patientId={patient.id} treatment={treatmentEdit} onDone={async (msg) => { setEditing(''); setTreatmentEdit(null); if (msg) { notify(msg); await load(); } }} />
+      )}
+      {treatments.length === 0 ? <p className="muted">No treatment recorded yet.</p> : treatments.map((t) => (
+        <article key={t.id} className="card visit">
+          <div className="head-row">
+            <h3>{day(t.visit_date)}{t.visit_type ? ` · ${t.visit_type}` : ''}{t.overall_response ? ` · ${t.overall_response}` : ''}</h3>
+            <div className="actions tight">
+              <button className="ghost small" onClick={() => { setTreatmentEdit(t); setEditing('treatment'); }}>Edit</button>
+              {isOwner && <button className="ghost small" onClick={() => removeTreatment(t)}>Delete</button>}
+            </div>
+          </div>
+          {t.side_effects && <p><span className="alert-tag">Side effects{t.side_effects_notes ? `: ${t.side_effects_notes}` : ''}</span></p>}
+          <dl className="facts">
+            <Fact label="Remedies given" wide>{t.remedies}</Fact>
+            <Fact label="Form">{t.remedy_form}</Fact>
+            <Fact label="Dosage">{t.dosage}</Fact>
+            <Fact label="Frequency">{t.frequency}</Fact>
+            <Fact label="Duration">{t.duration}</Fact>
+            <Fact label="Batch number(s)">{t.batch_numbers}</Fact>
+            <Fact label="Quantity given" wide>{t.quantity_given}</Fact>
+            <Fact label="Instructions" wide>{t.instructions}</Fact>
+            <Fact label="Practitioner">{t.practitioner}</Fact>
+            <Fact label="Days since start">{t.days_since_start ?? ''}</Fact>
+            <Fact label="Symptom severity (0–10)">{t.severity ?? ''}</Fact>
+            <Fact label="Took remedy as directed">{t.took_as_directed}</Fact>
+            <Fact label="Side effects">{t.side_effects == null ? '' : t.side_effects ? 'Yes' : 'No'}</Fact>
+            <Fact label="Client's feedback" wide>{t.client_feedback}</Fact>
+            <Fact label="Next step" wide>{t.next_step}</Fact>
+            <Fact label="Next appointment">{t.next_appointment ? day(t.next_appointment) : ''}</Fact>
+          </dl>
+          <p className="muted small">Recorded {dateTime(t.created_at)}{t.profiles?.full_name ? ` by ${t.profiles.full_name}` : ''}{t.source_ref ? ' · from the Google Form' : ''}</p>
+        </article>
+      ))}
 
       <div className="head-row">
         <h2>Visits</h2>
@@ -149,10 +206,11 @@ export function PatientForm({ id, initial, onDone }: { id?: string; initial: Pat
     const age = f.age === null || String(f.age).trim() === '' ? null : Number(f.age);
     if (age !== null && !(Number.isInteger(age) && age >= 0 && age <= 130)) { setErr('Age must be a whole number of years.'); return; }
     setBusy(true); setErr('');
+    const patient_no = (f.patient_no ?? '').trim().toUpperCase() || null;
     const { full_name, age: _a, gender, phone, address, occupation, next_of_kin, genotype, blood_group, allergies, previous_surgeries, family_history, hereditary_conditions, consent, registered_on, location_id } = f;
     try {
       const saved = await savePatient({
-        full_name: full_name.trim(), age, gender: gender.trim(), phone: phone.trim(), address: address.trim(), occupation: occupation.trim(),
+        patient_no, full_name: full_name.trim(), age, gender: gender.trim(), phone: phone.trim(), address: address.trim(), occupation: occupation.trim(),
         next_of_kin: next_of_kin.trim(), genotype: genotype.trim(), blood_group: blood_group.trim(), allergies: allergies.trim(),
         previous_surgeries: previous_surgeries.trim(), family_history: family_history.trim(), hereditary_conditions: hereditary_conditions.trim(),
         consent, registered_on: registered_on || today(), location_id,
@@ -167,6 +225,7 @@ export function PatientForm({ id, initial, onDone }: { id?: string; initial: Pat
       <label className="check"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> The patient consents to the clinic collecting and storing their health information for treatment purposes.</label>
       <div className="grid2">
         <label>Full name<input value={f.full_name} onChange={set('full_name')} required autoFocus={!id} /></label>
+        <label>Patient ID<input value={f.patient_no ?? ''} onChange={set('patient_no')} placeholder="HC-0001" /></label>
         <label>Date of registration<input type="date" value={f.registered_on} onChange={set('registered_on')} /></label>
         <label>Age (years)<input type="number" inputMode="numeric" min="0" max="130" value={f.age ?? ''} onChange={(e) => setF({ ...f, age: e.target.value === '' ? null : Number(e.target.value) })} /></label>
         <label>Gender
@@ -253,6 +312,84 @@ function VisitForm({ patientId, visit, onDone }: { patientId: string; visit: Pat
       {err && <p className="error">{err}</p>}
       <div className="actions">
         <button disabled={busy}>{busy ? 'Saving…' : visit ? 'Save' : 'Add visit'}</button>
+        <button type="button" className="ghost" onClick={() => onDone()}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function TreatmentForm({ patientId, treatment, onDone }: { patientId: string; treatment: PatientTreatment | null; onDone: (msg?: string) => void }) {
+  const [f, setF] = useState<TreatmentFields>(() => {
+    if (!treatment) return { ...BLANK_TREATMENT, visit_date: today() };
+    const { id: _i, patient_id: _p, created_at: _c, profiles: _pr, patients: _pt, source_ref: _s, ...fields } = treatment;
+    return { ...BLANK_TREATMENT, ...fields };
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set: Setter<TreatmentFields> = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const setNum = (k: 'days_since_start' | 'severity') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) });
+  const forms = f.remedy_form.split(',').map((x) => x.trim()).filter(Boolean);
+  const toggleForm = (name: string) => setF({ ...f, remedy_form: (forms.includes(name) ? forms.filter((x) => x !== name) : [...forms, name]).join(', ') });
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (f.severity != null && !(Number.isInteger(f.severity) && f.severity >= 0 && f.severity <= 10)) { setErr('Severity is a whole number from 0 (none) to 10 (worst).'); return; }
+    setBusy(true); setErr('');
+    const clean = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) as TreatmentFields;
+    try {
+      await saveTreatment(patientId, { ...clean, visit_date: clean.visit_date || today(), next_appointment: clean.next_appointment || null }, treatment?.id);
+      onDone(treatment ? 'Treatment record updated' : 'Treatment recorded');
+    } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+
+  const choice = (k: keyof TreatmentFields, options: string[]) => (
+    <select value={String(f[k] ?? '')} onChange={set(k)}>
+      <option value="">—</option>
+      {options.map((o) => <option key={o}>{o}</option>)}
+      {f[k] && !options.includes(String(f[k])) && <option>{String(f[k])}</option>}
+    </select>
+  );
+
+  return (
+    <form className="card sheet" onSubmit={save}>
+      <h2>{treatment ? 'Edit treatment record' : 'Record treatment or follow-up'}</h2>
+      <h3>Treatment given</h3>
+      <div className="grid2">
+        <label>Date of visit<input type="date" value={f.visit_date} onChange={set('visit_date')} /></label>
+        <label>Type of visit{choice('visit_type', VISIT_TYPES)}</label>
+        <label className="span2">Herbal remedy / product name(s) given<textarea value={f.remedies} onChange={set('remedies')} autoFocus={!treatment} /></label>
+        <fieldset className="span2 checks"><legend>Form of remedy</legend>
+          {[...FORMS, ...forms.filter((x) => !FORMS.includes(x))].map((o) => (
+            <label key={o} className="check"><input type="checkbox" checked={forms.includes(o)} onChange={() => toggleForm(o)} /> {o}</label>
+          ))}
+        </fieldset>
+        <label>Dosage<input value={f.dosage} onChange={set('dosage')} placeholder="2 capsules, 1 cup…" /></label>
+        <label>Frequency{choice('frequency', FREQUENCIES)}</label>
+        <label>Duration of treatment<input value={f.duration} onChange={set('duration')} placeholder="2 weeks, 1 month…" /></label>
+        <label>Batch number(s)<input value={f.batch_numbers} onChange={set('batch_numbers')} /></label>
+        <label className="span2">Quantity given<input value={f.quantity_given} onChange={set('quantity_given')} /></label>
+        <label className="span2">Instructions given to the client<textarea value={f.instructions} onChange={set('instructions')} /></label>
+        <label>Practitioner name<input value={f.practitioner} onChange={set('practitioner')} /></label>
+      </div>
+      <h3>Follow-up</h3>
+      <div className="grid2">
+        <label>Days since treatment started<input type="number" min="0" inputMode="numeric" value={f.days_since_start ?? ''} onChange={setNum('days_since_start')} /></label>
+        <label>Overall response{choice('overall_response', RESPONSES)}</label>
+        <label>Symptom severity now (0 none – 10 worst)<input type="number" min="0" max="10" inputMode="numeric" value={f.severity ?? ''} onChange={setNum('severity')} /></label>
+        <label>Did the client take the remedy as directed?{choice('took_as_directed', ADHERENCE)}</label>
+        <label>Any side effects?
+          <select value={f.side_effects == null ? '' : f.side_effects ? 'yes' : 'no'} onChange={(e) => setF({ ...f, side_effects: e.target.value === '' ? null : e.target.value === 'yes' })}>
+            <option value="">—</option><option value="no">No</option><option value="yes">Yes</option>
+          </select>
+        </label>
+        {f.side_effects && <label className="span2">Describe side effects<textarea value={f.side_effects_notes} onChange={set('side_effects_notes')} /></label>}
+        <label className="span2">Client's comments / feedback<textarea value={f.client_feedback} onChange={set('client_feedback')} /></label>
+        <label className="span2">Next step<input value={f.next_step} onChange={set('next_step')} placeholder="Continue, change remedy, refer…" /></label>
+        <label>Next appointment date<input type="date" value={f.next_appointment ?? ''} onChange={set('next_appointment')} /></label>
+      </div>
+      {err && <p className="error">{err}</p>}
+      <div className="actions">
+        <button disabled={busy}>{busy ? 'Saving…' : treatment ? 'Save' : 'Save treatment'}</button>
         <button type="button" className="ghost" onClick={() => onDone()}>Cancel</button>
       </div>
     </form>

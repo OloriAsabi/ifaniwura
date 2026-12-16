@@ -740,6 +740,10 @@ create table if not exists public.patients (
 
 create index if not exists patients_name_idx on public.patients (lower(full_name));
 
+-- The clinic's patient ID, such as HC-0001, as used on the follow-up form.
+alter table public.patients add column if not exists patient_no text;
+create unique index if not exists patients_no_idx on public.patients (upper(patient_no)) where patient_no is not null;
+
 create table if not exists public.patient_visits (
   id                  uuid primary key default gen_random_uuid(),
   patient_id          uuid not null references public.patients (id) on delete cascade,
@@ -768,6 +772,40 @@ create table if not exists public.patient_visits (
 
 create index if not exists patient_visits_patient_idx on public.patient_visits (patient_id, visit_date desc);
 
+-- Treatment given and how the client is responding: one entry per treatment
+-- or follow-up appointment (the "Treatment & Follow-up Record" form).
+create table if not exists public.patient_treatments (
+  id                 uuid primary key default gen_random_uuid(),
+  patient_id         uuid not null references public.patients (id) on delete cascade,
+  visit_date         date not null default current_date,
+  visit_type         text not null default '',
+  remedies           text not null default '',
+  remedy_form        text not null default '',
+  dosage             text not null default '',
+  frequency          text not null default '',
+  duration           text not null default '',
+  batch_numbers      text not null default '',
+  quantity_given     text not null default '',
+  instructions       text not null default '',
+  practitioner       text not null default '',
+  days_since_start   int check (days_since_start >= 0),
+  overall_response   text not null default '',
+  severity           int check (severity between 0 and 10),
+  took_as_directed   text not null default '',
+  side_effects       boolean,
+  side_effects_notes text not null default '',
+  client_feedback    text not null default '',
+  next_step          text not null default '',
+  next_appointment   date,
+  source_ref         text unique,
+  created_by         uuid references public.profiles (id) default auth.uid(),
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now()
+);
+
+create index if not exists patient_treatments_patient_idx on public.patient_treatments (patient_id, visit_date desc);
+create index if not exists patient_treatments_next_idx on public.patient_treatments (next_appointment) where next_appointment is not null;
+
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin new.updated_at := now(); return new; end $$;
@@ -778,6 +816,9 @@ create trigger patients_touch before update on public.patients
 drop trigger if exists patient_visits_touch on public.patient_visits;
 create trigger patient_visits_touch before update on public.patient_visits
   for each row execute function public.touch_updated_at();
+drop trigger if exists patient_treatments_touch on public.patient_treatments;
+create trigger patient_treatments_touch before update on public.patient_treatments
+  for each row execute function public.touch_updated_at();
 
 -- Who opened, added, changed or deleted which patient's record, and when.
 -- Written only by the functions and triggers below; nobody can edit it.
@@ -785,12 +826,17 @@ create table if not exists public.patient_access_log (
   id          bigint generated always as identity primary key,
   patient_id  uuid,
   patient_name text not null default '',
-  action      text not null check (action in ('viewed', 'added', 'changed', 'deleted', 'visit added', 'visit changed', 'visit deleted')),
+  action      text not null,
   user_id     uuid references public.profiles (id) on delete set null,
   at          timestamptz not null default now()
 );
 
 create index if not exists patient_access_log_at_idx on public.patient_access_log (at desc);
+alter table public.patient_access_log drop constraint if exists patient_access_log_action_check;
+alter table public.patient_access_log add constraint patient_access_log_action_check check (action in (
+  'viewed', 'added', 'changed', 'deleted',
+  'visit added', 'visit changed', 'visit deleted',
+  'treatment added', 'treatment changed', 'treatment deleted'));
 
 create or replace function public.log_patient_view(p_patient uuid)
 returns void language plpgsql security definer set search_path = public as $$
@@ -816,7 +862,8 @@ begin
     -- A visit removed with its patient is covered by the patient's own entry.
     if tg_op = 'DELETE' and not exists (select 1 from public.patients where id = pid) then return old; end if;
     insert into public.patient_access_log (patient_id, patient_name, action, user_id)
-    select pid, coalesce((select full_name from public.patients where id = pid), ''), 'visit ' || verb, auth.uid();
+    select pid, coalesce((select full_name from public.patients where id = pid), ''),
+           (case tg_table_name when 'patient_visits' then 'visit ' else 'treatment ' end) || verb, auth.uid();
   end if;
   return coalesce(new, old);
 end $$;
@@ -827,10 +874,14 @@ create trigger patients_log after insert or update or delete on public.patients
 drop trigger if exists patient_visits_log on public.patient_visits;
 create trigger patient_visits_log after insert or update or delete on public.patient_visits
   for each row execute function public.log_patient_change();
+drop trigger if exists patient_treatments_log on public.patient_treatments;
+create trigger patient_treatments_log after insert or update or delete on public.patient_treatments
+  for each row execute function public.log_patient_change();
 
 alter table public.patients           enable row level security;
 alter table public.patient_visits     enable row level security;
 alter table public.patient_access_log enable row level security;
+alter table public.patient_treatments enable row level security;
 
 drop policy if exists "clinic reads patients" on public.patients;
 create policy "clinic reads patients" on public.patients
@@ -856,6 +907,19 @@ create policy "clinic updates visits" on public.patient_visits
   for update to authenticated using (public.can_see_patients()) with check (public.can_see_patients());
 drop policy if exists "owner deletes visits" on public.patient_visits;
 create policy "owner deletes visits" on public.patient_visits
+  for delete to authenticated using (public.is_owner());
+
+drop policy if exists "clinic reads treatments" on public.patient_treatments;
+create policy "clinic reads treatments" on public.patient_treatments
+  for select to authenticated using (public.can_see_patients());
+drop policy if exists "clinic adds treatments" on public.patient_treatments;
+create policy "clinic adds treatments" on public.patient_treatments
+  for insert to authenticated with check (public.can_see_patients() and created_by = auth.uid());
+drop policy if exists "clinic updates treatments" on public.patient_treatments;
+create policy "clinic updates treatments" on public.patient_treatments
+  for update to authenticated using (public.can_see_patients()) with check (public.can_see_patients());
+drop policy if exists "owner deletes treatments" on public.patient_treatments;
+create policy "owner deletes treatments" on public.patient_treatments
   for delete to authenticated using (public.is_owner());
 
 drop policy if exists "owner reads the patient log" on public.patient_access_log;
