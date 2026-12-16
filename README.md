@@ -62,13 +62,18 @@ Without this step, invite and password-reset emails send people to `localhost`.
 
 | Task | Where |
 |---|---|
-| Sale | Stock → product → **Record sale** |
+| Sale and receipt | **Sell** → add the items → **Complete sale**. The receipt opens: **Print or save as PDF**, or **Send on WhatsApp** |
+| Find an old receipt | **Sell → Recent receipts**, or the *receipt* link next to a sale in **Activity** |
 | Delivery from a supplier | product → **Receive stock** (add the supplier and invoice number as a note) |
 | Send stock to another store | product → **Send to another store** |
 | Stock arrived from another store | **Transfers → Arrived** |
 | Customer return / broken item | **Customer return** / **Damaged or lost** |
 | Physical count doesn't match | Owner: product → **Adjust count**, with a reason |
 | Today's sales, full history, CSV | **Activity** |
+
+## Receipts
+
+Every sale gets a receipt numbered per store (LAG-00001, ABU-00001, UK-00001…). It carries the Ifaniwura logo (`src/logo.png`) and each store's letterhead: address, phone, an email/website/RC line and a closing line. The owner sets these under **Team → Receipt letterhead**.
 
 ## Changing things later
 

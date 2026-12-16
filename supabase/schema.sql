@@ -433,6 +433,98 @@ begin
     from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) l;
 end $$;
 
+-- ── Sales and receipts ─────────────────────────────────────────────────────
+-- The letterhead each store prints at the top of its receipts, and a closing line.
+alter table public.locations add column if not exists address        text not null default '';
+alter table public.locations add column if not exists phone          text not null default '';
+alter table public.locations add column if not exists receipt_footer text not null default '';
+-- A second letterhead line: email, website, RC number.
+alter table public.locations add column if not exists letterhead     text not null default '';
+
+-- One receipt per sale, numbered 1, 2, 3… at each store. Its lines are the
+-- sale movements that carry its id. Written only by record_sale.
+create table if not exists public.receipts (
+  id             uuid primary key default gen_random_uuid(),
+  location_id    uuid not null references public.locations (id),
+  number         integer not null check (number > 0),
+  customer_name  text not null default '',
+  customer_phone text not null default '',
+  payment_method text not null default 'cash' check (payment_method in ('cash', 'transfer', 'card', 'other')),
+  total          numeric(14, 2) not null default 0,
+  currency       text not null,
+  note           text not null default '',
+  created_by     uuid not null references public.profiles (id) default auth.uid(),
+  created_at     timestamptz not null default now(),
+  unique (location_id, number)
+);
+create index if not exists receipts_location_idx on public.receipts (location_id, created_at desc);
+
+alter table public.stock_movements add column if not exists receipt_id uuid references public.receipts (id);
+alter table public.stock_movements drop constraint if exists receipt_lines_are_sales;
+alter table public.stock_movements add constraint receipt_lines_are_sales check ((kind = 'sale') = (receipt_id is not null));
+create index if not exists movements_receipt_idx on public.stock_movements (receipt_id) where receipt_id is not null;
+
+-- Sell one or more items at a store and write their receipt, all together or
+-- not at all (one item short of stock and nothing is recorded).
+-- p_lines: [{"product_id": "...", "quantity": 2, "unit_price": 15000}, ...]
+create or replace function public.record_sale(
+  p_location uuid, p_lines jsonb,
+  p_customer_name text default '', p_customer_phone text default '',
+  p_payment text default 'cash', p_note text default '')
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  store   public.locations;
+  item    public.products;
+  r_id    uuid;
+  next_no integer;
+  line    jsonb;
+  q       numeric;
+  price   numeric;
+  sum_    numeric := 0;
+begin
+  if not public.can_work_at(p_location) then
+    raise exception 'You can only record sales at your own store' using errcode = '42501';
+  end if;
+  if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0 then
+    raise exception 'A sale needs at least one item' using errcode = '22023';
+  end if;
+  -- Locking the store row hands out receipt numbers one at a time.
+  select * into store from public.locations where id = p_location for update;
+  if not found then raise exception 'Store not found' using errcode = '22023'; end if;
+  select coalesce(max(number), 0) + 1 into next_no from public.receipts where location_id = p_location;
+
+  insert into public.receipts (location_id, number, customer_name, customer_phone, payment_method, currency, note, created_by)
+  values (p_location, next_no, trim(coalesce(p_customer_name, '')), trim(coalesce(p_customer_phone, '')),
+          coalesce(p_payment, 'cash'), store.currency, coalesce(p_note, ''), auth.uid())
+  returning id into r_id;
+
+  for line in select * from jsonb_array_elements(p_lines) loop
+    q := (line ->> 'quantity')::numeric;
+    price := (line ->> 'unit_price')::numeric;
+    select * into item from public.products where id = (line ->> 'product_id')::uuid;
+    if not found then raise exception 'Product not found' using errcode = '22023'; end if;
+    if item.kind <> 'product' then
+      raise exception '% is a material; only products are sold', item.name using errcode = '22023';
+    end if;
+    if not item.active then raise exception '% is archived', item.name using errcode = '22023'; end if;
+    if q is null or q <= 0 or q <> trunc(q) then
+      raise exception 'Sell % in whole numbers above 0', item.name using errcode = '22023';
+    end if;
+    if price is null or price < 0 then
+      raise exception 'Enter a price for %', item.name using errcode = '22023';
+    end if;
+    insert into public.stock_movements (product_id, location_id, kind, quantity, unit_price, receipt_id, note, created_by)
+    values (item.id, p_location, 'sale', -q, price, r_id, coalesce(p_note, ''), auth.uid());
+    sum_ := sum_ + round(q * price, 2);
+  end loop;
+
+  update public.receipts set total = sum_ where id = r_id;
+  return r_id;
+end $$;
+
+revoke all on function public.record_sale(uuid, jsonb, text, text, text, text) from public, anon;
+grant execute on function public.record_sale(uuid, jsonb, text, text, text, text) to authenticated;
+
 -- ── Overheads ──────────────────────────────────────────────────────────────
 -- Running costs that are not part of any one item: rent, salaries, power,
 -- transport. A store, or none for the whole company. Owner only.
@@ -521,6 +613,7 @@ alter table public.exchange_rates    enable row level security;
 alter table public.product_materials enable row level security;
 alter table public.production_runs   enable row level security;
 alter table public.expenses          enable row level security;
+alter table public.receipts          enable row level security;
 
 drop policy if exists "members read rates" on public.exchange_rates;
 create policy "members read rates" on public.exchange_rates
@@ -544,6 +637,11 @@ create policy "members read production" on public.production_runs
 drop policy if exists "owner manages expenses" on public.expenses;
 create policy "owner manages expenses" on public.expenses
   for all to authenticated using (public.is_owner()) with check (public.is_owner());
+
+-- Receipts are written only by record_sale.
+drop policy if exists "members read receipts" on public.receipts;
+create policy "members read receipts" on public.receipts
+  for select to authenticated using (public.is_member());
 
 drop policy if exists "members read locations" on public.locations;
 create policy "members read locations" on public.locations
@@ -593,6 +691,7 @@ create policy "members record movements as themselves" on public.stock_movements
     and public.can_work_at(location_id)
     -- A count correction can hide missing stock, so only the owner makes one.
     and (kind not in ('adjust', 'opening') or public.is_owner())
-    -- Transfer and production lines are written only by their functions.
-    and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume')
+    -- Transfer, production and sale lines are written only by their functions
+    -- (a sale by record_sale, so that every sale has a receipt).
+    and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume', 'sale')
   );

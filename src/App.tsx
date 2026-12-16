@@ -11,6 +11,8 @@ import Transfers from './pages/Transfers';
 import Products from './pages/Products';
 import Team from './pages/Team';
 import Profit from './pages/Profit';
+import Sell from './pages/Sell';
+import Receipt from './pages/Receipt';
 import { go, readRoute } from './route';
 import type { AppData, PageProps, Profile, RecipeLine, StockItem } from './types';
 
@@ -114,15 +116,16 @@ export default function App() {
 
   const tabs: [string, string][] = [
     ['stock', 'Stock'],
+    ['sell', 'Sell'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
     ['activity', 'Activity'],
     ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
   ];
-  const active = route.page === 'product' ? 'stock' : route.page;
+  const active = route.page === 'product' ? 'stock' : route.page === 'receipt' ? 'sell' : route.page;
 
   return (
     <>
-      <header className="bar">
+      <header className="bar no-print">
         <div className="wrap bar-in">
           <a className="brand" href="#stock">Ifaniwura <span>Inventory</span></a>
           {isOwner ? (
@@ -140,6 +143,8 @@ export default function App() {
       <main className="wrap">
         {loadError && <p className="error">{loadError} <button className="link" onClick={refresh}>Try again</button></p>}
         {route.page === 'product' ? <Product id={route.id ?? ''} {...ctx} />
+          : route.page === 'sell' ? <Sell id={route.id} {...ctx} />
+          : route.page === 'receipt' && route.id ? <Receipt id={route.id} />
           : route.page === 'transfers' ? <Transfers {...ctx} />
           : route.page === 'activity' ? <Activity {...ctx} />
           : route.page === 'products' && isOwner ? <Products {...ctx} />
@@ -147,7 +152,7 @@ export default function App() {
           : route.page === 'profit' && isOwner ? <Profit {...ctx} />
           : <Stock {...ctx} />}
       </main>
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && <div className="toast no-print" role="status">{toast}</div>}
     </>
   );
 }

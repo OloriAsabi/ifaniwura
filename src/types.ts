@@ -15,6 +15,13 @@ export interface Location {
   currency: Currency;
   active: boolean;
   created_at: string;
+  /** Printed under the company name on this store's receipts. */
+  address: string;
+  phone: string;
+  /** A second letterhead line: email, website, RC number. */
+  letterhead: string;
+  /** Closing line, e.g. "Thank you for shopping with us". */
+  receipt_footer: string;
 }
 
 export interface Profile {
@@ -86,6 +93,7 @@ export interface Movement {
   created_at: string;
   product_id: string;
   location_id: string;
+  receipt_id: string | null;
   products: ProductRef | null;
   locations: { name: string; currency: Currency } | null;
   profiles: Named | null;
@@ -114,6 +122,29 @@ export interface ProductionRun {
   locations: { name: string } | null;
   profiles: Named | null;
 }
+
+export type PaymentMethod = 'cash' | 'transfer' | 'card' | 'other';
+
+export interface Receipt {
+  id: string;
+  location_id: string;
+  number: number;
+  customer_name: string;
+  customer_phone: string;
+  payment_method: PaymentMethod;
+  total: number;
+  currency: Currency;
+  note: string;
+  created_at: string;
+  locations: Location | null;
+  profiles: Named | null;
+}
+
+export interface ReceiptLine { quantity: number; unit_price: number; products: ProductRef | null }
+
+export interface FullReceipt extends Receipt { stock_movements: ReceiptLine[] }
+
+export interface SaleLine { product_id: string; quantity: number; unit_price: number }
 
 export interface ExchangeRate { currency: Currency; ngn_per_unit: number }
 

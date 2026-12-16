@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type {
-  AppData, Currency, Expense, Movement, NewExpense, NewMovement, Product,
+  AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
 } from './types';
 
@@ -30,7 +30,7 @@ export async function loadAll(): Promise<AppData> {
 export const loadMovements = async ({ productId, locationId, limit = 200 }: { productId?: string; locationId?: string; limit?: number } = {}) => {
   let q = supabase
     .from('stock_movements')
-    .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
+    .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (productId) q = q.eq('product_id', productId);
@@ -89,6 +89,29 @@ export const loadExpenses = async (from: Date, to: Date) => unwrap<Expense[]>(aw
 
 export const saveExpense = async (e: NewExpense) => unwrap<Expense>(await supabase.from('expenses').insert(e).select().single());
 export const deleteExpense = async (id: string) => unwrap<null>(await supabase.from('expenses').delete().eq('id', id));
+
+// ── Sales and receipts ──
+export const recordSale = async ({ locationId, lines, customerName, customerPhone, payment, note }: {
+  locationId: string; lines: SaleLine[]; customerName: string; customerPhone: string; payment: PaymentMethod; note: string;
+}) => unwrap<string>(await supabase.rpc('record_sale', {
+  p_location: locationId, p_lines: lines, p_customer_name: customerName, p_customer_phone: customerPhone, p_payment: payment, p_note: note,
+}));
+
+export const loadReceipt = async (id: string) => unwrap<FullReceipt>(await supabase
+  .from('receipts')
+  .select('*, locations(*), profiles(full_name), stock_movements(quantity, unit_price, products(name, sku, unit))')
+  .eq('id', id).single());
+
+export const loadReceipts = async (locationId?: string, limit = 30) => {
+  let q = supabase.from('receipts').select('*, locations(*), profiles(full_name)')
+    .order('created_at', { ascending: false }).limit(limit);
+  if (locationId) q = q.eq('location_id', locationId);
+  return unwrap<Receipt[]>(await q);
+};
+
+export type Letterhead = Pick<Location, 'address' | 'phone' | 'letterhead' | 'receipt_footer'>;
+export const saveLetterhead = async (id: string, fields: Letterhead) =>
+  unwrap<null>(await supabase.from('locations').update(fields).eq('id', id));
 
 export const saveRate = async (currency: Currency, ngnPerUnit: number) => unwrap<null>(await supabase
   .from('exchange_rates')

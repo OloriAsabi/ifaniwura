@@ -59,11 +59,15 @@ await refused('duplicate SKU', () => as(U.owner, `insert into products (sku, nam
 
 console.log('Movements');
 const mv = (u, store, kind, q, extra = '') => as(u, `insert into stock_movements (product_id, location_id, kind, quantity${extra ? ', note' : ''}) values ($1,$2,$3,$4${extra ? ", 'x'" : ''})`, [P, loc[store], kind, q]);
+// Every sale goes through record_sale, which writes its receipt. lines: [[productId, qty, price]]
+const sell = (u, store, lines, c = {}) => as(u, `select record_sale($1, $2, $3, $4, $5, '') as id`,
+  [loc[store], JSON.stringify(lines.map(([product_id, quantity, unit_price = 0]) => ({ product_id, quantity, unit_price }))), c.name ?? '', c.phone ?? '', c.pay ?? 'cash']);
 await ok('owner records opening stock at Lagos (10)', async () => { await mv(U.owner, 'Lagos', 'opening', 10); eq(await onHand('Lagos'), 10); });
-await ok('Lagos staff sells 3 at Lagos', async () => { await mv(U.lagos, 'Lagos', 'sale', -3); eq(await onHand('Lagos'), 7); });
-await refused('Lagos staff sells at Abuja', () => mv(U.lagos, 'Abuja', 'sale', -1), /own store/);
-await refused('selling more than in stock', () => mv(U.lagos, 'Lagos', 'sale', -8), /Not enough stock/);
-await refused('a sale that adds stock', () => mv(U.lagos, 'Lagos', 'sale', 2), /sign_matches_kind/);
+await ok('Lagos staff sells 3 at Lagos', async () => { await sell(U.lagos, 'Lagos', [[P, 3, 1500]]); eq(await onHand('Lagos'), 7); });
+await refused('Lagos staff sells at Abuja', () => sell(U.lagos, 'Abuja', [[P, 1]]), /own store/);
+await refused('selling more than in stock', () => sell(U.lagos, 'Lagos', [[P, 8]]), /Not enough stock/);
+await refused('a sale of a negative amount', () => sell(U.lagos, 'Lagos', [[P, -2]]), /whole numbers above 0/);
+await refused('a sale written straight into the ledger, without a receipt', () => mv(U.lagos, 'Lagos', 'sale', -1), /row-level security|receipt_lines_are_sales/);
 await refused('staff adjusts count', () => mv(U.lagos, 'Lagos', 'adjust', -1), /row-level security/);
 await refused('staff records opening stock', () => mv(U.lagos, 'Lagos', 'opening', 5), /row-level security/);
 await refused('staff writes a transfer line directly', () => mv(U.lagos, 'Lagos', 'transfer_out', -1), /row-level security|transfer_lines/);
@@ -93,7 +97,7 @@ await ok('owner cancels a second transfer: stock returns to Lagos', async () => 
   eq(await onHand('Lagos'), 2); eq(await onHand('Abuja'), 0);
 });
 await refused('signed-out visitor calls send_transfer', () => as(null, `select send_transfer($1,$2,$3,1,'')`, [P, loc.Lagos, loc.UK]), /permission denied|own store/);
-await ok('UK staff sells 1 at UK', async () => { await mv(U.uk, 'UK', 'sale', -1); eq(await onHand('UK'), 3); });
+await ok('UK staff sells 1 at UK', async () => { await sell(U.uk, 'UK', [[P, 1, 6]]); eq(await onHand('UK'), 3); });
 await ok('ledger adds up: 10 −3 −1 −4 −2 +2 at Lagos; +4 −1 at UK', async () => {
   const r = (await as(U.lagos, `select l.name, s.on_hand::int as on_hand from stock_levels s join locations l on l.id = s.location_id order by l.name`)).rows;
   eq(JSON.stringify(r), JSON.stringify([{ name: 'Lagos', on_hand: 2 }, { name: 'UK', on_hand: 3 }]));
@@ -143,14 +147,14 @@ await refused('making more than the materials allow changes nothing', async () =
 await refused('UK staff makes dresses at Lagos', () => as(U.uk, `select record_production($1,$2,1,0,0,'')`, [DRESS, loc.Lagos]), /own store/);
 await refused('making a material', () => as(U.owner, `select record_production($1,$2,1,0,0,'')`, [FAB, loc.Lagos]), /finished product/);
 await refused('staff writes a "made" line directly', () => as(U.lagos, `insert into stock_movements (product_id, location_id, kind, quantity, production_id) values ($1,$2,'produce',1,(select id from production_runs limit 1))`, [DRESS, loc.Lagos]), /row-level security/);
-await ok('a sale keeps the cost of its day, whatever unit_cost is sent', async () => {
-  await as(U.lagos, `insert into stock_movements (product_id, location_id, kind, quantity, unit_price, unit_cost) values ($1,$2,'sale',-2,12000,0)`, [DRESS, loc.Lagos]);
+await ok('a sale keeps the cost of its day', async () => {
+  await sell(U.lagos, 'Lagos', [[DRESS, 2, 12000]]);
   eq(n((await one(U.owner, `select unit_cost from stock_movements where kind = 'sale' and product_id = $1`, [DRESS])).unit_cost), 5450);
 });
 await ok('a dress sent to the UK and sold there for £10 counts as ₦20,000', async () => {
   const t = (await one(U.lagos, `select send_transfer($1,$2,$3,1,'') as id`, [DRESS, loc.Lagos, loc.UK])).id;
   await as(U.uk, `select close_transfer($1, true)`, [t]);
-  await as(U.uk, `insert into stock_movements (product_id, location_id, kind, quantity, unit_price) values ($1,$2,'sale',-1,10)`, [DRESS, loc.UK]);
+  await sell(U.uk, 'UK', [[DRESS, 1, 10]]);
   await as(U.owner, `update exchange_rates set ngn_per_unit = 2500 where currency = 'GBP'`); // later rate must not rewrite it
 });
 await ok('a damaged metre of fabric is a ₦1,500 loss', async () => {
@@ -172,15 +176,48 @@ await ok('owner records overheads; a £ expense keeps its day’s rate', async (
 await refused('staff reads overheads', async () => { const r = await as(U.lagos, `select * from expenses`); return r.rows.length ? r : { affectedRows: 0 }; });
 await refused('staff records an overhead', () => as(U.lagos, `insert into expenses (category, amount) values ('x', 1)`), /row-level security/);
 
+console.log('Receipts');
+const receiptNos = async (store) => (await as(U.owner, `select number from receipts where location_id = $1 order by number`, [loc[store]])).rows.map((r) => r.number).join(',');
+await ok('every sale has a receipt, numbered separately at each store', async () => {
+  eq(await receiptNos('Lagos'), '1,2'); eq(await receiptNos('UK'), '1,2');
+  eq(n((await one(U.owner, `select count(*) c from stock_movements where kind = 'sale' and receipt_id is null`)).c), 0);
+});
+let R3;
+await ok('two items, one receipt: Lagos #3 for ₦13,500, paid by transfer', async () => {
+  R3 = (await sell(U.lagos, 'Lagos', [[P, 1, 1500], [DRESS, 1, 12000]], { name: ' Mrs Ade ', phone: '0803 123 4567', pay: 'transfer' })).rows[0].id;
+  const r = await one(U.lagos, `select number, total, currency, customer_name, payment_method, created_by from receipts where id = $1`, [R3]);
+  eq(r.number, 3); eq(n(r.total), 13500); eq(r.currency, 'NGN'); eq(r.customer_name, 'Mrs Ade'); eq(r.payment_method, 'transfer'); eq(r.created_by, U.lagos);
+  eq(n((await one(U.lagos, `select count(*) c from stock_movements where receipt_id = $1`, [R3])).c), 2);
+  eq(await at(P, 'Lagos'), 1); eq(await at(DRESS, 'Lagos'), 0);
+});
+await refused('one item short: nothing is sold and no receipt number is used', async () => {
+  try { await sell(U.lagos, 'Lagos', [[P, 1, 1500], [DRESS, 1, 12000]]); }
+  finally { eq(await at(P, 'Lagos'), 1); eq(await receiptNos('Lagos'), '1,2,3'); }
+}, /Not enough stock of Adire dress/);
+await refused('selling a material', () => sell(U.lagos, 'Lagos', [[FAB, 1, 100]]), /only products are sold/);
+await refused('selling half an item', () => sell(U.lagos, 'Lagos', [[P, 0.5, 100]]), /whole numbers/);
+await refused('a sale with no items', () => sell(U.lagos, 'Lagos', []), /at least one item/);
+await refused('a sale with no price', () => as(U.lagos, `select record_sale($1, $2)`, [loc.Lagos, JSON.stringify([{ product_id: P, quantity: 1 }])]), /Enter a price/);
+await refused('an unknown payment method', () => sell(U.lagos, 'Lagos', [[P, 1, 1500]], { pay: 'barter' }), /payment_method/);
+await refused('Lagos staff sells at the UK', () => sell(U.lagos, 'UK', [[P, 1, 6]]), /own store/);
+await refused('staff writes a receipt directly', () => as(U.lagos, `insert into receipts (location_id, number, currency) values ($1, 99, 'NGN')`, [loc.Lagos]), /row-level security/);
+await refused('staff edits a receipt total', () => as(U.lagos, `update receipts set total = 0 where id = $1`, [R3]));
+await refused('owner deletes a receipt', () => as(U.owner, `delete from receipts where id = $1`, [R3]));
+await ok('owner sets the Lagos letterhead', async () => {
+  await as(U.owner, `update locations set address = '12 Allen Avenue, Ikeja', phone = '0803 000 0000', letterhead = 'hello@ifaniwura.com', receipt_footer = 'Thank you' where id = $1`, [loc.Lagos]);
+  eq((await one(U.lagos, `select address from locations where id = $1`, [loc.Lagos])).address, '12 Allen Avenue, Ikeja');
+});
+await refused('staff changes the letterhead', () => as(U.lagos, `update locations set phone = '1' where id = $1`, [loc.Lagos]));
+
 console.log('Strangers');
 await ok('an unassigned new account reads its own profile only', async () => {
   const r = await as(U.stranger, `select id from profiles`); eq(r.rows.length, 1);
 });
 await ok('an unassigned new account reads no products, stock or stores', async () => {
-  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses'])
+  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts'])
     eq((await as(U.stranger, `select 1 from ${t}`)).rows.length, 0);
 });
-await refused('an unassigned new account records a sale', () => as(U.stranger, `insert into stock_movements (product_id, location_id, kind, quantity) values ($1,$2,'sale',-1)`, [P, loc.UK]), /own store|row-level/);
+await refused('an unassigned new account records a sale', () => sell(U.stranger, 'UK', [[P, 1]]), /own store/);
 await refused('an unassigned new account sends a transfer', () => as(U.stranger, `select send_transfer($1,$2,$3,1,'')`, [P, loc.UK, loc.Lagos]), /own store/);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -80,9 +80,10 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
 
       {product.active && (
         <div className="actions">
-          {!isMaterial && recipe.length > 0 && <button onClick={() => setForm('make')}>Make a batch</button>}
+          {!isMaterial && <button onClick={() => go('sell', product.id)}>Sell</button>}
+          {!isMaterial && recipe.length > 0 && <button className="ghost" onClick={() => setForm('make')}>Make a batch</button>}
           {kinds.map(([k, v]) => (
-            <button key={k} className={k === 'sale' ? '' : 'ghost'} onClick={() => setForm(k)}>{v.verb}</button>
+            <button key={k} className="ghost" onClick={() => setForm(k)}>{v.verb}</button>
           ))}
           {locations.length > 1 && <button className="ghost" onClick={() => setForm('transfer')}>Send to another store</button>}
           {isOwner && <button className="ghost" onClick={() => go('products', product.id)}>Edit product</button>}
@@ -175,7 +176,7 @@ export function MoveTable({ moves, showProduct = false, showStore = true }: { mo
               <td data-l="When">{dateTime(m.created_at)}</td>
               {showProduct && <td data-l="Product"><a href={`#product/${m.product_id}`}>{m.products?.name ?? '—'}</a></td>}
               {showStore && <td data-l="Store">{m.locations?.name ?? '—'}</td>}
-              <td data-l="What">{KINDS[m.kind]?.label ?? m.kind}</td>
+              <td data-l="What">{KINDS[m.kind]?.label ?? m.kind}{m.receipt_id && <> · <a href={`#receipt/${m.receipt_id}`}>receipt</a></>}</td>
               <td data-l="Qty" className={`r ${m.quantity < 0 ? 'neg' : 'pos'}`}>{m.quantity > 0 ? '+' : ''}{num(m.quantity)}</td>
               <td data-l="Price" className="r">{m.unit_price != null ? money(m.unit_price, m.locations?.currency) : ''}</td>
               <td data-l="By">{m.profiles?.full_name || '—'}</td>
@@ -188,7 +189,7 @@ export function MoveTable({ moves, showProduct = false, showStore = true }: { mo
   );
 }
 
-function StorePicker({ value, onChange, options, label = 'Store' }: { value: string; onChange: (id: string) => void; options: Location[]; label?: string }) {
+export function StorePicker({ value, onChange, options, label = 'Store' }: { value: string; onChange: (id: string) => void; options: Location[]; label?: string }) {
   // A single choice is made for the person, and a choice that is no longer
   // offered (the "To" list changes with "From") is cleared.
   const only = options.length === 1 ? options[0].id : null;

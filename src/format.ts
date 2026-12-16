@@ -1,4 +1,4 @@
-import type { Currency, Location, MovementKind, Product, StockItem } from './types';
+import type { Currency, Location, MovementKind, PaymentMethod, Product, StockItem } from './types';
 
 const formatter = (cur: Currency, digits: number) =>
   new Intl.NumberFormat(cur === 'GBP' ? 'en-GB' : 'en-NG', { style: 'currency', currency: cur, maximumFractionDigits: digits });
@@ -45,8 +45,9 @@ export const KINDS: Record<MovementKind, KindInfo> = {
 export const kindEntries = Object.entries(KINDS) as [MovementKind, KindInfo][];
 
 // Materials are bought, used, lost or corrected; never sold to a customer.
+// Sales are not here: they go through the Sell screen so each one gets a receipt.
 export const kindsFor = (item: Pick<Product, 'kind'>, isOwner: boolean) => kindEntries.filter(([k, v]) =>
-  !v.system && (v.staff || isOwner) && !(item.kind === 'material' && (k === 'sale' || k === 'return')));
+  !v.system && k !== 'sale' && (v.staff || isOwner) && !(item.kind === 'material' && k === 'return'));
 
 // Products are counted in whole items; materials (metres, litres) may be part-used.
 export const wholeOnly = (item: Pick<Product, 'kind'>) => item.kind !== 'material';
@@ -60,9 +61,26 @@ export const priceFor = (p: Product, cur: Currency) => (cur === 'GBP' ? p.sell_p
 export const lowStores = (p: StockItem, locations: Location[]) =>
   !p.active ? [] : locations.filter((l) => l.id in p.perStore && p.perStore[l.id] <= p.reorder_level);
 
+// ── Receipts ──
+// LAG-00012: the store's first three letters and its own running number.
+export const receiptNo = (number: number, storeName = '') =>
+  `${(storeName.replace(/[^a-z]/gi, '').slice(0, 3) || 'RCT').toUpperCase()}-${String(number).padStart(5, '0')}`;
+
+export const PAYMENTS: [PaymentMethod, string][] = [
+  ['cash', 'Cash'], ['transfer', 'Bank transfer'], ['card', 'Card / POS'], ['other', 'Other'],
+];
+export const paymentLabel = (p: PaymentMethod) => PAYMENTS.find(([k]) => k === p)?.[1] ?? p;
+
+// A wa.me link: a local number (0803…, 07…) gets the store's country code.
+export function whatsappLink(phone: string, text: string, cur: Currency): string {
+  let digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = (cur === 'GBP' ? '44' : '234') + digits.slice(1);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
 export function friendlyError(err: unknown): string {
   const msg = (err as { message?: string } | null)?.message || String(err || 'Something went wrong');
-  if (/Not enough stock|own store|receiving store|Only the owner|already|Only a finished|archived|cannot be negative|recipe|Remove .* from recipes/i.test(msg)) return msg;
+  if (/Not enough stock|own store|only products are sold|whole numbers|Enter a price|at least one item|receiving store|Only the owner|already|Only a finished|archived|cannot be negative|recipe|Remove .* from recipes/i.test(msg)) return msg;
   if (/duplicate key.*sku/i.test(msg)) return 'Another product already uses that SKU.';
   if (/row-level security/i.test(msg)) return 'Your account is not allowed to do that here. Ask the owner.';
   if (/Invalid login credentials/i.test(msg)) return 'Wrong email or password.';

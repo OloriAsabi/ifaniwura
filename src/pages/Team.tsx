@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import { loadTeam, updateProfile } from '../data';
+import { useEffect, useState, type FormEvent } from 'react';
+import { loadTeam, saveLetterhead, updateProfile, type Letterhead } from '../data';
 import { dateTime, friendlyError } from '../format';
-import type { PageProps, Profile } from '../types';
+import type { Location, PageProps, Profile } from '../types';
 
-export default function Team({ profile, locations, notify }: PageProps) {
+export default function Team({ profile, locations, notify, refresh }: PageProps) {
   const [team, setTeam] = useState<Profile[] | null>(null);
   const [err, setErr] = useState('');
 
@@ -62,6 +62,43 @@ export default function Team({ profile, locations, notify }: PageProps) {
           })}
         </ul>
       )}
+
+      <h2>Receipt letterhead</h2>
+      <p className="muted small">Printed under the Ifaniwura logo on each store's receipts.</p>
+      {locations.map((l) => <LetterheadForm key={l.id} store={l} onSaved={async (msg) => { notify(msg); await refresh(); }} />)}
     </>
+  );
+}
+
+function LetterheadForm({ store, onSaved }: { store: Location; onSaved: (msg: string) => Promise<void> }) {
+  const initial: Letterhead = { address: store.address ?? '', phone: store.phone ?? '', letterhead: store.letterhead ?? '', receipt_footer: store.receipt_footer ?? '' };
+  const [f, setF] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const changed = (Object.keys(f) as (keyof Letterhead)[]).some((k) => f[k].trim() !== initial[k]);
+  const set = (k: keyof Letterhead) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try {
+      await saveLetterhead(store.id, { address: f.address.trim(), phone: f.phone.trim(), letterhead: f.letterhead.trim(), receipt_footer: f.receipt_footer.trim() });
+      await onSaved(`Saved the ${store.name} letterhead`);
+    } catch (e2) { setErr(friendlyError(e2)); }
+    setBusy(false);
+  };
+
+  return (
+    <form className="card" onSubmit={save}>
+      <h3>{store.name}</h3>
+      <div className="grid2">
+        <label>Address<input value={f.address} onChange={set('address')} placeholder="Shop address" /></label>
+        <label>Phone<input type="tel" value={f.phone} onChange={set('phone')} /></label>
+        <label>Email, website or RC number<input value={f.letterhead} onChange={set('letterhead')} placeholder="hello@… · ifaniwura.com · RC 1234567" /></label>
+        <label>Closing line<input value={f.receipt_footer} onChange={set('receipt_footer')} placeholder="Thank you for your purchase." /></label>
+      </div>
+      {err && <p className="error">{err}</p>}
+      <button className="small" disabled={busy || !changed}>{busy ? 'Saving…' : 'Save'}</button>
+    </form>
   );
 }
