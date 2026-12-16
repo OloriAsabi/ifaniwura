@@ -280,6 +280,46 @@ await ok('owner deletes a patient and their visits', async () => {
   eq((await as(U.owner, `select action from patient_access_log where patient_id = $1 order by id desc limit 1`, [PT])).rows[0].action, 'deleted');
 });
 
+console.log('Undo');
+const cost = async (id) => Number((await one(U.owner, `select cost_price from products where id = $1`, [id])).cost_price);
+const atLagos = async (id) => Number((await one(U.owner, `select coalesce(sum(quantity),0) n from stock_movements where product_id = $1 and location_id = $2`, [id, loc.Lagos])).n);
+let HON, JAR, BAD;
+await ok('a mistaken delivery is undone: stock and average cost go back', async () => {
+  HON = (await one(U.owner, `insert into products (sku, name, kind, unit, cost_price) values ('U-HON','Undo honey','material','litre',0) returning id`)).id;
+  await as(U.owner, `insert into stock_movements (product_id, location_id, kind, quantity, unit_price) values ($1,$2,'receive',20,6750)`, [HON, loc.Lagos]);
+  eq(await cost(HON), 6750);
+  BAD = (await one(U.owner, `insert into stock_movements (product_id, location_id, kind, quantity, unit_price) values ($1,$2,'receive',10,1000) returning id`, [HON, loc.Lagos])).id;
+  eq(await cost(HON), 4833.3333);
+  await as(U.owner, `select undo_movement($1, 'typed wrong')`, [BAD]);
+  eq(await atLagos(HON), 20);
+  eq(await cost(HON), 6750);
+});
+await refused('the same delivery undone twice', () => as(U.owner, `select undo_movement($1, 'again')`, [BAD]), /already been undone/);
+await refused('undo with no reason', () => as(U.owner, `select undo_movement($1, ' ')`, [BAD]), /Say why/);
+await refused('staff undo a delivery', () => as(U.lagos, `select undo_movement($1, 'x')`, [BAD]), /Only the owner/);
+await refused('staff write an undo line directly', () => as(U.lagos, `insert into stock_movements (product_id, location_id, kind, quantity, reverses) values ($1,$2,'receive',-1,$3)`, [HON, loc.Lagos, BAD]), /row-level security/);
+await refused('a sale undone as a delivery', async () => {
+  const s1 = (await one(U.owner, `select id from stock_movements where kind = 'sale' limit 1`)).id;
+  return as(U.owner, `select undo_movement($1, 'x')`, [s1]);
+}, /Only deliveries/);
+let RUN;
+await ok('a batch is undone: jars come out, materials go back', async () => {
+  JAR = (await one(U.owner, `insert into products (sku, name, unit) values ('U-JAR','Undo jar','jar') returning id`)).id;
+  await as(U.owner, `select set_recipe($1, $2)`, [JAR, JSON.stringify([{ material_id: HON, quantity: 0.34 }])]);
+  RUN = (await one(U.owner, `select record_production($1,$2,10,900,0,'HON-01') id`, [JAR, loc.Lagos])).id;
+  eq(await atLagos(HON), 16.6); eq(await atLagos(JAR), 10);
+  await as(U.owner, `select undo_production($1, 'wrong count')`, [RUN]);
+  eq(await atLagos(HON), 20); eq(await atLagos(JAR), 0);
+  eq(await cost(HON), 6750);
+  eq((await one(U.owner, `select undo_reason from production_runs where id = $1`, [RUN])).undo_reason, 'wrong count');
+});
+await refused('a batch undone twice', () => as(U.owner, `select undo_production($1, 'x')`, [RUN]), /already been undone/);
+await refused('a batch already partly sold is undone', async () => {
+  const r2 = (await one(U.owner, `select record_production($1,$2,5,0,0,'') id`, [JAR, loc.Lagos])).id;
+  await sell(U.owner, 'Lagos', [[JAR, 2, 6000]]);
+  return as(U.owner, `select undo_production($1, 'x')`, [r2]);
+}, /Not enough stock/);
+
 console.log('Special requests');
 let RQ;
 await ok('Lagos staff take a custom order with a deposit', async () => {

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { loadMovements, loadProduction, recordMovement, recordProduction, sendTransfer } from '../data';
+import { loadMovements, loadProduction, recordMovement, recordProduction, sendTransfer, undoMovement, undoProduction } from '../data';
 import type { Currency, Location, Movement, MovementKind, PageProps, ProductionRun, RecipeLine, StockItem } from '../types';
 import { KINDS, dateTime, friendlyError, kindsFor, lowStores, money, num, pct, priceFor, qty, symbol, wholeOnly } from '../format';
 
@@ -22,6 +22,8 @@ export default function Product({ stock, locations, storeId, transfers, refresh,
   const [moves, setMoves] = useState<Movement[] | null>(null);
   const [form, setForm] = useState<FormKind | null>(null);
   const [runs, setRuns] = useState<ProductionRun[] | null>(null);
+  // What the owner is about to undo: one entry, or a whole batch.
+  const [undoing, setUndoing] = useState<{ move?: Movement; run?: ProductionRun } | null>(null);
   const [err, setErr] = useState('');
 
   const loadHistory = useCallback(async () => {
@@ -126,17 +128,18 @@ export default function Product({ stock, locations, storeId, transfers, refresh,
           {runs && runs.length > 0 && <>
             <h3>Recent batches</h3>
             <table className="stack">
-              <thead><tr><th>When</th><th>Store</th><th className="r">Made</th><th className="r">Materials</th><th className="r">Labour + other</th><th className="r">Cost each</th><th>By</th></tr></thead>
+              <thead><tr><th>When</th><th>Store</th><th className="r">Made</th><th className="r">Materials</th><th className="r">Labour + other</th><th className="r">Cost each</th><th>By</th>{isOwner && <th />}</tr></thead>
               <tbody>
                 {runs.map((r) => (
-                  <tr key={r.id}>
-                    <td data-l="When">{dateTime(r.created_at)}</td>
+                  <tr key={r.id} className={r.undone_at ? 'dim' : ''}>
+                    <td data-l="When">{dateTime(r.created_at)}{r.undone_at && <span className="status s-cancelled" title={r.undo_reason}> undone</span>}</td>
                     <td data-l="Store">{r.locations?.name}</td>
                     <td data-l="Made" className="r">{qty(r.quantity, product)}</td>
                     <td data-l="Materials" className="r">{money(r.materials_cost)}</td>
                     <td data-l="Labour + other" className="r">{money(Number(r.labour_cost) + Number(r.other_cost))}</td>
                     <td data-l="Cost each" className="r"><b>{money(r.unit_cost)}</b></td>
                     <td data-l="By">{r.profiles?.full_name || '—'}</td>
+                    {isOwner && <td>{!r.undone_at && <button className="link" onClick={() => setUndoing({ run: r })}>Undo batch</button>}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -148,16 +151,21 @@ export default function Product({ stock, locations, storeId, transfers, refresh,
         <p className="muted">Used in: {usedIn.map((p, i) => <Fragment key={p.id}>{i ? ', ' : ''}<Link to={`/product/${p.id}`}>{p.name}</Link></Fragment>)}</p>
       )}
 
+      {undoing && <UndoBox target={undoing} product={product} onClose={() => setUndoing(null)} onDone={saved} />}
       <h2>History{storeId ? ` · ${locations.find((l) => l.id === storeId)?.name ?? ''}` : ''}</h2>
       {err && <p className="error">{err}</p>}
       {!moves ? <p className="muted">Loading…</p>
         : moves.length === 0 ? <p className="muted">Nothing recorded yet.</p>
-        : <MoveTable moves={moves} showStore={!storeId} />}
+        : <MoveTable moves={moves} showStore={!storeId} onUndo={isOwner ? (m) => setUndoing({ move: m }) : undefined} />}
     </>
   );
 }
 
-export function MoveTable({ moves, showProduct = false, showStore = true }: { moves: Movement[]; showProduct?: boolean; showStore?: boolean }) {
+export const UNDOABLE: MovementKind[] = ['receive', 'opening', 'damage', 'adjust'];
+
+export function MoveTable({ moves, showProduct = false, showStore = true, onUndo }: { moves: Movement[]; showProduct?: boolean; showStore?: boolean; onUndo?: (m: Movement) => void }) {
+  // Lines that have been reversed, among those shown.
+  const undone = new Set(moves.map((m) => m.reverses).filter((x): x is number => x != null));
   return (
     <div className="scroll">
       <table className="stack">
@@ -171,19 +179,21 @@ export function MoveTable({ moves, showProduct = false, showStore = true }: { mo
             <th className="r">Price</th>
             <th>By</th>
             <th>Note</th>
+            {onUndo && <th />}
           </tr>
         </thead>
         <tbody>
           {moves.map((m) => (
-            <tr key={m.id}>
+            <tr key={m.id} className={undone.has(m.id) || m.reverses ? 'dim' : ''}>
               <td data-l="When">{dateTime(m.created_at)}</td>
               {showProduct && <td data-l="Product"><Link to={`/product/${m.product_id}`}>{m.products?.name ?? '—'}</Link></td>}
               {showStore && <td data-l="Store">{m.locations?.name ?? '—'}</td>}
-              <td data-l="What">{KINDS[m.kind]?.label ?? m.kind}{m.receipt_id && <> · <Link to={`/receipt/${m.receipt_id}`}>receipt</Link></>}</td>
+              <td data-l="What">{m.reverses ? 'Undo: ' : ''}{KINDS[m.kind]?.label ?? m.kind}{undone.has(m.id) && <span className="status s-cancelled"> undone</span>}{m.receipt_id && <> · <Link to={`/receipt/${m.receipt_id}`}>receipt</Link></>}</td>
               <td data-l="Qty" className={`r ${m.quantity < 0 ? 'neg' : 'pos'}`}>{m.quantity > 0 ? '+' : ''}{num(m.quantity)}</td>
               <td data-l="Price" className="r">{m.unit_price != null ? money(m.unit_price, m.locations?.currency) : ''}</td>
               <td data-l="By">{m.profiles?.full_name || '—'}</td>
               <td data-l="Note">{m.note}</td>
+              {onUndo && <td>{UNDOABLE.includes(m.kind) && !m.reverses && !undone.has(m.id) && <button className="link" onClick={() => onUndo(m)}>Undo</button>}</td>}
             </tr>
           ))}
         </tbody>
@@ -467,4 +477,40 @@ export function Thumb({ src, small }: { src?: string | null; small?: boolean }) 
   return src
     ? <img className={`thumb${small ? ' sm' : ''}`} src={src} alt="" loading="lazy" />
     : <span className={`thumb empty${small ? ' sm' : ''}`} aria-hidden="true" />;
+}
+
+// Owner only: reverse a mistaken entry or batch, with a reason. Both lines stay
+// in the history, marked, and cancel each other out in stock and in Profit.
+function UndoBox({ target, product, onClose, onDone }: { target: { move?: Movement; run?: ProductionRun }; product: StockItem; onClose: () => void; onDone: (msg: string) => Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const { move, run } = target;
+  const what = move
+    ? `${KINDS[move.kind]?.label ?? move.kind} of ${num(Math.abs(move.quantity))} ${product.unit} on ${dateTime(move.created_at)}${move.locations ? ` at ${move.locations.name}` : ''}`
+    : `the batch of ${num(run!.quantity)} ${product.unit} made on ${dateTime(run!.created_at)}${run!.locations ? ` at ${run!.locations.name}` : ''}`;
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reason.trim()) { setErr('Say why, so the history explains itself.'); return; }
+    setBusy(true); setErr('');
+    try {
+      if (move) await undoMovement(move.id, reason.trim()); else await undoProduction(run!.id, reason.trim());
+      await onDone(`Undone: ${what}`);
+    } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+  return (
+    <form className="card sheet warn" onSubmit={save}>
+      <h2>Undo {move ? 'this entry' : 'this batch'}?</h2>
+      <p>Undo {what}.</p>
+      <p className="muted small">{move
+        ? `Its quantity is taken back out of stock and its cost out of ${product.name}'s average cost. It stays in the history, marked “undone”, with your reason.`
+        : `The ${product.unit} made are taken out of stock and the materials they used are put back. A batch already partly sold can’t be undone.`}</p>
+      <label>Reason (required)<input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus placeholder={move ? 'e.g. Made in-house, not bought: recorded as a batch instead' : 'e.g. Wrong number entered'} /></label>
+      {err && <p className="error">{err}</p>}
+      <div className="actions">
+        <button disabled={busy}>{busy ? 'Undoing…' : 'Undo'}</button>
+        <button type="button" className="ghost" onClick={onClose} disabled={busy}>Keep it</button>
+      </div>
+    </form>
+  );
 }

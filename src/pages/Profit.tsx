@@ -390,11 +390,12 @@ function Purchases({ moves }: { moves: Movement[] }) {
     const m = new Map<string, { name: string; sku: string; unit: string; qty: number; spent: number; deliveries: number; unpriced: number }>();
     for (const mv of moves) {
       const r = m.get(mv.product_id) ?? { name: mv.products?.name ?? '', sku: mv.products?.sku ?? '', unit: mv.products?.unit ?? '', qty: 0, spent: 0, deliveries: 0, unpriced: 0 };
-      r.qty += Number(mv.quantity); r.deliveries += 1;
-      if (mv.unit_price == null) r.unpriced += 1; else r.spent += Number(mv.quantity) * Number(mv.unit_cost ?? 0);
+      r.qty += Number(mv.quantity); r.deliveries += mv.reverses ? -1 : 1;
+      if (mv.unit_price == null) r.unpriced += mv.reverses ? -1 : 1; else r.spent += Number(mv.quantity) * Number(mv.unit_cost ?? 0);
       m.set(mv.product_id, r);
     }
-    return [...m.values()].sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
+    // A delivery undone in the same period leaves nothing to show.
+    return [...m.values()].filter((r) => r.deliveries > 0 || Math.abs(r.qty) > 1e-9).sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
   }, [moves]);
   const total = rows.reduce((s, r) => s + r.spent, 0);
   const unpriced = rows.reduce((s, r) => s + r.unpriced, 0);

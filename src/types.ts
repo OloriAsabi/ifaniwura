@@ -96,6 +96,8 @@ export interface Movement {
   product_id: string;
   location_id: string;
   receipt_id: string | null;
+  /** Set on an undo line: the id of the line it reverses. */
+  reverses?: number | null;
   products: ProductRef | null;
   locations: { name: string; currency: Currency } | null;
   profiles: Named | null;
@@ -121,6 +123,8 @@ export interface ProductionRun {
   unit_cost: number;
   note: string;
   created_at: string;
+  undone_at?: string | null;
+  undo_reason?: string;
   locations: { name: string } | null;
   profiles: Named | null;
 }

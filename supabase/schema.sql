@@ -262,6 +262,21 @@ create table if not exists public.stock_movements (
 create index if not exists movements_product_idx on public.stock_movements (product_id, location_id, created_at desc);
 create index if not exists movements_created_idx on public.stock_movements (created_at desc);
 
+-- Undo: a mistake is reversed by a line of the same kind and opposite quantity
+-- that names the line it reverses. Both stay in the history and cancel out.
+alter table public.stock_movements add column if not exists reverses bigint references public.stock_movements (id);
+create unique index if not exists movements_reverses_idx on public.stock_movements (reverses) where reverses is not null;
+alter table public.stock_movements drop constraint if exists sign_matches_kind;
+alter table public.stock_movements add constraint sign_matches_kind check (
+  reverses is not null or
+  (kind in ('opening', 'receive', 'return', 'transfer_in', 'produce') and quantity > 0) or
+  (kind in ('sale', 'damage', 'transfer_out', 'consume') and quantity < 0) or
+  (kind = 'adjust')
+);
+alter table public.production_runs add column if not exists undone_at timestamptz;
+alter table public.production_runs add column if not exists undone_by uuid references public.profiles (id);
+alter table public.production_runs add column if not exists undo_reason text not null default '';
+
 -- Every new ledger line passes through here. It
 --  1. refuses a line at a store the person does not work at;
 --  2. refuses to take a store below zero (the item's row is locked first, so
@@ -289,6 +304,22 @@ begin
   if on_hand + new.quantity < 0 then
     raise exception 'Not enough stock of % at this store: % % on hand, needs %',
       item.name, trim_scale(on_hand), item.unit, trim_scale(-new.quantity) using errcode = 'P0001';
+  end if;
+
+  -- An undo line carries the original's prices, and takes its quantity back out
+  -- of (or puts it back into) the average cost at the original's cost.
+  if new.reverses is not null then
+    select unit_price, unit_cost, fx_rate into new.unit_price, new.unit_cost, new.fx_rate
+      from public.stock_movements where id = new.reverses;
+    select coalesce(sum(quantity), 0) into held from public.stock_movements where product_id = item.id;
+    held := greatest(held + coalesce((select sum(quantity) from public.transfers
+                                       where product_id = item.id and status = 'in_transit'), 0), 0);
+    if new.unit_cost is not null and held + new.quantity > 0 then
+      update public.products
+         set cost_price = greatest(round((held * item.cost_price + new.quantity * new.unit_cost) / (held + new.quantity), 4), 0)
+       where id = item.id;
+    end if;
+    return new;
   end if;
 
   new.fx_rate := public.ngn_rate((select currency from public.locations where id = new.location_id));
@@ -599,6 +630,68 @@ grant execute on function public.record_production(uuid, uuid, numeric, numeric,
 grant execute on function public.set_recipe(uuid, jsonb) to authenticated;
 grant execute on function public.profit_lines(timestamptz, timestamptz) to authenticated;
 
+-- ── Undo (owner only) ───────────────────────────────────────────────────────
+-- Reverse one delivery, opening stock, damage or count correction.
+create or replace function public.undo_movement(p_movement bigint, p_reason text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  m      public.stock_movements;
+  new_id bigint;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can undo an entry' using errcode = '42501';
+  end if;
+  if coalesce(trim(p_reason), '') = '' then
+    raise exception 'Say why it is being undone' using errcode = '22023';
+  end if;
+  select * into m from public.stock_movements where id = p_movement for update;
+  if not found then raise exception 'Entry not found' using errcode = 'P0002'; end if;
+  if m.reverses is not null then raise exception 'An undo cannot itself be undone' using errcode = '22023'; end if;
+  if exists (select 1 from public.stock_movements where reverses = m.id) then
+    raise exception 'This entry has already been undone' using errcode = '22023';
+  end if;
+  if m.kind not in ('receive', 'opening', 'damage', 'adjust') then
+    raise exception 'Only deliveries, opening stock, damage and count corrections can be undone here; undo a batch from its product' using errcode = '22023';
+  end if;
+  insert into public.stock_movements (product_id, location_id, kind, quantity, reverses, note, created_by)
+  values (m.product_id, m.location_id, m.kind, -m.quantity, m.id, 'Undone: ' || trim(p_reason), auth.uid())
+  returning id into new_id;
+  return new_id;
+end $$;
+
+-- Reverse a whole batch: the finished items come out, the materials go back.
+create or replace function public.undo_production(p_run uuid, p_reason text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  run  public.production_runs;
+  line record;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can undo a batch' using errcode = '42501';
+  end if;
+  if coalesce(trim(p_reason), '') = '' then
+    raise exception 'Say why it is being undone' using errcode = '22023';
+  end if;
+  select * into run from public.production_runs where id = p_run for update;
+  if not found then raise exception 'Batch not found' using errcode = 'P0002'; end if;
+  if run.undone_at is not null then raise exception 'This batch has already been undone' using errcode = '22023'; end if;
+  -- The finished items first, so a batch already partly sold cannot be undone.
+  for line in
+    select * from public.stock_movements
+     where production_id = p_run and reverses is null
+     order by (kind = 'produce') desc, id
+  loop
+    insert into public.stock_movements (product_id, location_id, kind, quantity, production_id, reverses, note, created_by)
+    values (line.product_id, line.location_id, line.kind, -line.quantity, p_run, line.id, 'Batch undone: ' || trim(p_reason), auth.uid());
+  end loop;
+  update public.production_runs set undone_at = now(), undone_by = auth.uid(), undo_reason = trim(p_reason) where id = p_run;
+end $$;
+
+revoke all on function public.undo_movement(bigint, text) from public, anon;
+revoke all on function public.undo_production(uuid, text) from public, anon;
+grant execute on function public.undo_movement(bigint, text) to authenticated;
+grant execute on function public.undo_production(uuid, text) to authenticated;
+
 -- ── Stock on hand, per store ───────────────────────────────────────────────
 create or replace view public.stock_levels with (security_invoker = true) as
 select m.product_id, m.location_id, sum(m.quantity) as on_hand, max(m.created_at) as last_movement_at
@@ -701,6 +794,8 @@ create policy "members record movements as themselves" on public.stock_movements
     -- Transfer, production and sale lines are written only by their functions
     -- (a sale by record_sale, so that every sale has a receipt).
     and kind not in ('transfer_out', 'transfer_in', 'produce', 'consume', 'sale')
+    -- Undo lines are written only by undo_movement and undo_production.
+    and reverses is null
   );
 
 -- ── Patients ───────────────────────────────────────────────────────────────

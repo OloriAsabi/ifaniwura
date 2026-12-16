@@ -31,7 +31,7 @@ export async function loadAll(): Promise<AppData> {
 export const loadMovements = async ({ productId, locationId, limit = 200 }: { productId?: string; locationId?: string; limit?: number } = {}) => {
   let q = supabase
     .from('stock_movements')
-    .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
+    .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, reverses, products(name, sku, unit), locations(name, currency), profiles(full_name)')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (productId) q = q.eq('product_id', productId);
@@ -202,7 +202,7 @@ export const loadUpcoming = async () => unwrap<PatientTreatment[]>(await supabas
 // Stock bought in a period: every "Received" line, with its unit cost.
 export const loadPurchases = async (from: Date, to: Date) => unwrap<Movement[]>(await supabase
   .from('stock_movements')
-  .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, products(name, sku, unit), locations(name, currency), profiles(full_name)')
+  .select('id, kind, quantity, unit_price, unit_cost, note, created_at, product_id, location_id, receipt_id, reverses, products(name, sku, unit), locations(name, currency), profiles(full_name)')
   .eq('kind', 'receive').gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));
 
 // ── Product photos ──
@@ -294,3 +294,9 @@ export async function deletePatientFile(f: PatientFile): Promise<void> {
   unwrap(await supabase.storage.from(PATIENT_FILES).remove([f.path]));
   unwrap(await supabase.from('patient_files').delete().eq('id', f.id));
 }
+
+// ── Undo (owner only): reversing entries, so the history still adds up ──
+export const undoMovement = async (id: number, reason: string) =>
+  unwrap<number>(await supabase.rpc('undo_movement', { p_movement: id, p_reason: reason }));
+export const undoProduction = async (id: string, reason: string) =>
+  unwrap<null>(await supabase.rpc('undo_production', { p_run: id, p_reason: reason }));
