@@ -1,0 +1,23 @@
+# Ifaniwura Inventory
+
+Stock, production and profit tracker for Ifaniwura Limited (3 stores: Lagos ₦,
+Abuja ₦, UK £). Owner + staff; staff are tied to one store.
+
+## Stack
+- Vite + React 18 + TypeScript (`src/`), hosted on Netlify (`netlify.toml`).
+- Supabase Postgres: the whole schema, access rules and business logic live in
+  `supabase/schema.sql` (re-runnable). No server of our own.
+- Stock is never typed in: it is the sum of `stock_movements` (append-only
+  ledger). Transfers and production go through SECURITY DEFINER functions.
+- Costs: `products.cost_price` is a moving average in ₦, updated by the
+  movement insert trigger. Each movement stamps `unit_cost` and `fx_rate`.
+
+## Commands
+- `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).
+- `npx tsc`: type check. `npm run build`: production build.
+- `npm run dev`: needs `.env` with VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY.
+
+## Rules
+- Any schema change gets a test in `supabase/test/rules.test.mjs`.
+- Never commit `.env`. Nothing is deployed yet; the user sets up Supabase and
+  Netlify from README.md.

@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { go } from '../route';
 import { loadMovements, loadProduction, recordMovement, recordProduction, sendTransfer } from '../data';
+import type { Currency, Location, Movement, MovementKind, PageProps, ProductionRun, RecipeLine, StockItem } from '../types';
 import { KINDS, dateTime, friendlyError, kindsFor, lowStores, money, num, pct, priceFor, qty, symbol, wholeOnly } from '../format';
 
-export default function Product({ id, stock, locations, storeId, transfers, refresh, notify, isOwner, profile }) {
+type FormKind = MovementKind | 'transfer' | 'make';
+type RecipeUse = RecipeLine & { material: StockItem };
+
+interface FormProps {
+  product: StockItem;
+  workable: Location[];
+  storeId: string;
+  onClose: () => void;
+  onSaved: (text: string) => Promise<void>;
+}
+
+export default function Product({ id, stock, locations, storeId, transfers, refresh, notify, isOwner, profile }: PageProps & { id: string }) {
   const product = stock?.find((p) => p.id === id);
-  const [moves, setMoves] = useState(null);
-  const [form, setForm] = useState(null); // a KINDS key, 'transfer' or 'make'
-  const [runs, setRuns] = useState(null);
+  const [moves, setMoves] = useState<Movement[] | null>(null);
+  const [form, setForm] = useState<FormKind | null>(null);
+  const [runs, setRuns] = useState<ProductionRun[] | null>(null);
   const [err, setErr] = useState('');
 
   const loadHistory = useCallback(async () => {
@@ -30,9 +42,9 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
   const isMaterial = product.kind === 'material';
   const lows = lowStores(product, locations);
   const inTransit = transfers.filter((t) => t.product_id === product.id).reduce((n, t) => n + Number(t.quantity), 0);
-  const saved = async (text) => { setForm(null); notify(text); await Promise.all([refresh(), loadHistory(), loadRuns()]); };
+  const saved = async (text: string) => { setForm(null); notify(text); await Promise.all([refresh(), loadHistory(), loadRuns()]); };
   const byId = Object.fromEntries(stock.map((p) => [p.id, p]));
-  const recipe = product.recipe.map((r) => ({ ...r, material: byId[r.material_id] })).filter((r) => r.material);
+  const recipe = product.recipe.map((r) => ({ ...r, material: byId[r.material_id] })).filter((r): r is RecipeUse => !!r.material);
   const materialCost = recipe.reduce((s, r) => s + r.quantity * Number(r.material.cost_price), 0);
   const cost = Number(product.cost_price);
   // Where this material is used.
@@ -107,7 +119,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
               </tbody>
             </table>
           )}
-          {runs?.length > 0 && <>
+          {runs && runs.length > 0 && <>
             <h3>Recent batches</h3>
             <table className="stack">
               <thead><tr><th>When</th><th>Store</th><th className="r">Made</th><th className="r">Materials</th><th className="r">Labour + other</th><th className="r">Cost each</th><th>By</th></tr></thead>
@@ -129,7 +141,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
         </section>
       )}
       {isMaterial && usedIn.length > 0 && (
-        <p className="muted">Used in: {usedIn.map((p, i) => <React.Fragment key={p.id}>{i ? ', ' : ''}<a href={`#product/${p.id}`}>{p.name}</a></React.Fragment>)}</p>
+        <p className="muted">Used in: {usedIn.map((p, i) => <Fragment key={p.id}>{i ? ', ' : ''}<a href={`#product/${p.id}`}>{p.name}</a></Fragment>)}</p>
       )}
 
       <h2>History{storeId ? ` · ${locations.find((l) => l.id === storeId)?.name ?? ''}` : ''}</h2>
@@ -141,7 +153,7 @@ export default function Product({ id, stock, locations, storeId, transfers, refr
   );
 }
 
-export function MoveTable({ moves, showProduct = false, showStore = true }) {
+export function MoveTable({ moves, showProduct = false, showStore = true }: { moves: Movement[]; showProduct?: boolean; showStore?: boolean }) {
   return (
     <div className="scroll">
       <table className="stack">
@@ -176,7 +188,7 @@ export function MoveTable({ moves, showProduct = false, showStore = true }) {
   );
 }
 
-function StorePicker({ value, onChange, options, label = 'Store' }) {
+function StorePicker({ value, onChange, options, label = 'Store' }: { value: string; onChange: (id: string) => void; options: Location[]; label?: string }) {
   // A single choice is made for the person, and a choice that is no longer
   // offered (the "To" list changes with "From") is cleared.
   const only = options.length === 1 ? options[0].id : null;
@@ -195,22 +207,22 @@ function StorePicker({ value, onChange, options, label = 'Store' }) {
   );
 }
 
-function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
+function MoveForm({ kind, product, workable, storeId, onClose, onSaved }: FormProps & { kind: MovementKind }) {
   const k = KINDS[kind];
   const [loc, setLoc] = useState(workable.some((l) => l.id === storeId) ? storeId : workable.length === 1 ? workable[0].id : '');
   const location = workable.find((l) => l.id === loc);
   const cur = location?.currency ?? 'NGN';
   // Cost prices are kept in ₦; a UK delivery's cost is left for the person to type.
-  const defaultPrice = (c) => (kind === 'receive' || kind === 'opening') ? (c === 'NGN' ? product.cost_price : '')
+  const defaultPrice = (c: Currency): number | string => (kind === 'receive' || kind === 'opening') ? (c === 'NGN' ? product.cost_price : '')
     : (kind === 'sale' || kind === 'return') ? priceFor(product, c) : '';
   const [qtyText, setQty] = useState('');
-  const [direction, setDirection] = useState(-1); // adjust only
+  const [direction, setDirection] = useState<1 | -1>(-1); // adjust only
   const [price, setPrice] = useState(String(defaultPrice(cur) ?? ''));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const pickStore = (id) => {
+  const pickStore = (id: string) => {
     setLoc(id);
     setPrice(String(defaultPrice(workable.find((l) => l.id === id)?.currency ?? 'NGN') ?? ''));
   };
@@ -222,10 +234,10 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
   const after = here + sign * (n || 0);
   const priced = kind !== 'adjust' && kind !== 'damage';
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!loc) { setErr('Choose a store.'); return; }
+    if (!loc || !location) { setErr('Choose a store.'); return; }
     if (!(n > 0) || (whole && !Number.isInteger(n))) { setErr(whole ? 'Enter a whole number above 0.' : 'Enter an amount above 0.'); return; }
     if (kind === 'adjust' && !note.trim()) { setErr('Say why the count is being corrected.'); return; }
     if (after < 0) { setErr(`Only ${num(here)} in stock at ${location.name}.`); return; }
@@ -266,7 +278,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
       <label>{kind === 'adjust' ? 'Reason (required)' : 'Note (optional)'}
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'receive' ? 'Supplier, invoice no.' : kind === 'sale' ? 'Customer, receipt no.' : ''} />
       </label>
-      {loc && <p className="muted">Stock at {location.name} after this: <b className={after < 0 ? 'neg' : ''}>{qty(after, product)}</b></p>}
+      {location && <p className="muted">Stock at {location.name} after this: <b className={after < 0 ? 'neg' : ''}>{qty(after, product)}</b></p>}
       {(kind === 'receive' || kind === 'opening') && <p className="muted small">The cost you enter updates the average cost of {product.name}. Leave it empty if you don't know it.</p>}
       {err && <p className="error">{err}</p>}
       <div className="actions">
@@ -277,7 +289,7 @@ function MoveForm({ kind, product, workable, storeId, onClose, onSaved }) {
   );
 }
 
-function TransferForm({ product, locations, workable, storeId, onClose, onSaved }) {
+function TransferForm({ product, locations, workable, storeId, onClose, onSaved }: FormProps & { locations: Location[] }) {
   const [from, setFrom] = useState(workable.some((l) => l.id === storeId) ? storeId : workable.length === 1 ? workable[0].id : '');
   const [to, setTo] = useState('');
   const [qty, setQty] = useState('');
@@ -288,9 +300,9 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
   const n = Number(qty);
   const whole = wholeOnly(product);
   const available = from ? product.perStore[from] ?? 0 : 0;
-  const name = (id) => locations.find((l) => l.id === id)?.name ?? '';
+  const name = (id: string) => locations.find((l) => l.id === id)?.name ?? '';
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     if (!from || !to) { setErr('Choose both stores.'); return; }
@@ -329,7 +341,7 @@ function TransferForm({ product, locations, workable, storeId, onClose, onSaved 
   );
 }
 
-function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }) {
+function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }: FormProps & { recipe: RecipeUse[] }) {
   const [loc, setLoc] = useState(workable.some((l) => l.id === storeId) ? storeId : workable.length === 1 ? workable[0].id : '');
   const [count, setCount] = useState('');
   const [labour, setLabour] = useState('');
@@ -352,10 +364,10 @@ function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }) {
   // How many the store's materials allow.
   const canMake = loc ? Math.floor(Math.min(...lines.map((r) => r.have / r.quantity)) + 1e-9) : null;
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!loc) { setErr('Choose a store.'); return; }
+    if (!loc || !location) { setErr('Choose a store.'); return; }
     if (!valid) { setErr('Enter how many you made: a whole number above 0.'); return; }
     if (lines.some((r) => r.short)) { setErr(`Not enough materials at ${location.name} for ${num(n)}.`); return; }
     if ((Number(labour) || 0) < 0 || (Number(other) || 0) < 0) { setErr('Costs cannot be negative.'); return; }
@@ -399,7 +411,7 @@ function MakeForm({ product, recipe, workable, storeId, onClose, onSaved }) {
           </tbody>
         </table>
       )}
-      {loc && canMake != null && <p className="muted">Materials at {location.name} are enough for <b>{num(Math.max(canMake, 0))}</b>.</p>}
+      {location && canMake != null && <p className="muted">Materials at {location.name} are enough for <b>{num(Math.max(canMake, 0))}</b>.</p>}
       {valid && (
         <p className="cost-line">Materials {money(materials)} + labour and other {money(extra)} = <b>{money(materials + extra)}</b>, so <b>{money(each)}</b> each.</p>
       )}

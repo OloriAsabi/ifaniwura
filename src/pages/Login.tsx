@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { supabase } from '../supabase';
 import { friendlyError } from '../format';
 
@@ -8,7 +8,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ text: '', bad: false });
 
-  const signIn = async (e) => {
+  const signIn = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setMsg({ text: '', bad: false });
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -40,18 +40,18 @@ export default function Login() {
   );
 }
 
-export function SetPassword({ onDone }) {
+export function SetPassword({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (password.length < 8) { setErr('Use at least 8 characters.'); return; }
     setBusy(true); setErr('');
     const { data, error } = await supabase.auth.updateUser({ password });
-    if (!error && name.trim()) {
+    if (!error && data.user && name.trim()) {
       await supabase.from('profiles').update({ full_name: name.trim() }).eq('id', data.user.id);
     }
     setBusy(false);

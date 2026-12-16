@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { configured, supabase } from './supabase';
 import { loadAll } from './data';
 import { friendlyError } from './format';
@@ -11,6 +12,7 @@ import Products from './pages/Products';
 import Team from './pages/Team';
 import Profit from './pages/Profit';
 import { go, readRoute } from './route';
+import type { AppData, PageProps, Profile, RecipeLine, StockItem } from './types';
 
 // An invite or password-reset email lands here with `type=invite|recovery` in
 // the hash; supabase-js reads the token from it, and the person must then
@@ -21,10 +23,10 @@ const STORE_KEY = 'ifaniwura.store';
 const remembered = () => { try { return localStorage.getItem(STORE_KEY) ?? ''; } catch { return ''; } };
 
 export default function App() {
-  const [session, setSession] = useState(undefined);
-  const [profile, setProfile] = useState(null);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [route, setRoute] = useState(readRoute);
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<AppData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState('');
   const [mustSetPassword, setMustSetPassword] = useState(arrivedToSetPassword);
@@ -49,7 +51,7 @@ export default function App() {
   useEffect(() => {
     if (!session) { setProfile(null); return; }
     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
-      .then(({ data: p }) => setProfile(p ?? { id: session.user.id, role: 'none', full_name: '' }));
+      .then(({ data: p }) => setProfile((p as Profile | null) ?? { id: session.user.id, role: 'none', full_name: '', location_id: null }));
   }, [session]);
 
   const refresh = useCallback(async () => {
@@ -68,16 +70,16 @@ export default function App() {
 
   const isOwner = profile?.role === 'owner';
   // Staff always work in their own store; the owner picks one, or all.
-  const known = (id) => !data || data.locations.some((l) => l.id === id);
+  const known = (id: string) => !data || data.locations.some((l) => l.id === id);
   const effectiveStore = isOwner ? (known(storeId) ? storeId : '') : profile?.location_id ?? '';
-  const setStoreId = (id) => { setStoreIdState(id); try { localStorage.setItem(STORE_KEY, id); } catch { /* private mode */ } };
+  const setStoreId = (id: string) => { setStoreIdState(id); try { localStorage.setItem(STORE_KEY, id); } catch { /* private mode */ } };
 
   // Products with their count at each store and at the store being viewed.
-  const stock = useMemo(() => {
+  const stock = useMemo((): StockItem[] | null => {
     if (!data) return null;
-    const per = {};
+    const per: Record<string, Record<string, number>> = {};
     for (const l of data.levels) (per[l.product_id] ??= {})[l.location_id] = Number(l.on_hand);
-    const recipeOf = {};
+    const recipeOf: Record<string, RecipeLine[]> = {};
     for (const r of data.recipes) (recipeOf[r.product_id] ??= []).push({ material_id: r.material_id, quantity: Number(r.quantity) });
     return data.products.map((p) => {
       const perStore = per[p.id] ?? {};
@@ -88,10 +90,11 @@ export default function App() {
     });
   }, [data, effectiveStore]);
 
-  const notify = useCallback((msg) => {
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
+  const notify = useCallback((msg: string) => {
     setToast(msg);
-    clearTimeout(notify.t);
-    notify.t = setTimeout(() => setToast(''), 3500);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 3500);
   }, []);
 
   if (!configured) return <Setup />;
@@ -99,21 +102,21 @@ export default function App() {
   if (!session) return <Login />;
   if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); go('stock'); }} />;
   if (!profile) return <div className="center muted">Loading your account…</div>;
-  if (profile.role === 'none') return <NoAccess email={session.user.email} />;
-  if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email} noStore />;
+  if (profile.role === 'none') return <NoAccess email={session.user.email ?? ''} />;
+  if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email ?? ''} noStore />;
 
   const locations = data?.locations ?? [];
   const store = locations.find((l) => l.id === effectiveStore) ?? null;
   const inTransit = data?.transfers ?? [];
   const toReceive = inTransit.filter((t) => isOwner || t.to_location_id === profile.location_id).length;
-  const rates = Object.fromEntries((data?.rates ?? []).map((r) => [r.currency, Number(r.ngn_per_unit)]));
-  const ctx = { stock, rates, locations, store, storeId: effectiveStore, transfers: inTransit, refresh, notify, profile, isOwner };
+  const rates: PageProps['rates'] = Object.fromEntries((data?.rates ?? []).map((r) => [r.currency, Number(r.ngn_per_unit)]));
+  const ctx: PageProps = { stock, rates, locations, store, storeId: effectiveStore, transfers: inTransit, refresh, notify, profile, isOwner };
 
-  const tabs = [
+  const tabs: [string, string][] = [
     ['stock', 'Stock'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
     ['activity', 'Activity'],
-    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] : []),
+    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
   ];
   const active = route.page === 'product' ? 'stock' : route.page;
 
@@ -136,7 +139,7 @@ export default function App() {
       </header>
       <main className="wrap">
         {loadError && <p className="error">{loadError} <button className="link" onClick={refresh}>Try again</button></p>}
-        {route.page === 'product' ? <Product id={route.id} {...ctx} />
+        {route.page === 'product' ? <Product id={route.id ?? ''} {...ctx} />
           : route.page === 'transfers' ? <Transfers {...ctx} />
           : route.page === 'activity' ? <Activity {...ctx} />
           : route.page === 'products' && isOwner ? <Products {...ctx} />
@@ -158,7 +161,7 @@ function Setup() {
   );
 }
 
-function NoAccess({ email, noStore }) {
+function NoAccess({ email, noStore = false }: { email: string; noStore?: boolean }) {
   return (
     <div className="center card narrow">
       <h1>{noStore ? 'No store yet' : 'No access yet'}</h1>

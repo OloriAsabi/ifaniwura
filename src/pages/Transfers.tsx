@@ -1,17 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { closeTransfer, loadClosedTransfers } from '../data';
 import { dateTime, friendlyError, num } from '../format';
+import type { PageProps, Transfer } from '../types';
 
-export default function Transfers({ transfers, locations, profile, isOwner, refresh, notify }) {
-  const [closed, setClosed] = useState(null);
+export default function Transfers({ transfers, locations, profile, isOwner, refresh, notify }: PageProps) {
+  const [closed, setClosed] = useState<Transfer[] | null>(null);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const name = (id) => locations.find((l) => l.id === id)?.name ?? '—';
+  const name = (id: string) => locations.find((l) => l.id === id)?.name ?? '—';
 
   const loadClosed = () => loadClosedTransfers().then(setClosed).catch((e) => setErr(friendlyError(e)));
   useEffect(() => { loadClosed(); }, []);
 
-  const act = async (t, receive) => {
+  const act = async (t: Transfer, receive: boolean) => {
     if (busy) return;
     setBusy(t.id); setErr('');
     try {
@@ -24,7 +25,7 @@ export default function Transfers({ transfers, locations, profile, isOwner, refr
     setBusy('');
   };
 
-  const canReceive = (t) => isOwner || t.to_location_id === profile.location_id;
+  const canReceive = (t: Transfer) => isOwner || t.to_location_id === profile.location_id;
 
   return (
     <>

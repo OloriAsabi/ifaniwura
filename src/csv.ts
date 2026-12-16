@@ -1,7 +1,9 @@
 // Small RFC 4180 CSV reader/writer: quoted fields, embedded commas, quotes, newlines.
-export function parseCsv(text) {
-  const rows = [];
-  let row = [], field = '', quoted = false;
+export type CsvRow = Record<string, string>;
+
+export function parseCsv(text: string): CsvRow[] {
+  const rows: string[][] = [];
+  let row: string[] = [], field = '', quoted = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
@@ -22,19 +24,21 @@ export function parseCsv(text) {
   return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
 
-const cell = (v) => {
+export interface CsvColumn<T> { label: string; get: (row: T) => unknown }
+
+const cell = (v: unknown): string => {
   const s = v == null ? '' : String(v);
   // Leading = + - @ would run as a formula in Excel/Sheets.
   const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-export function toCsv(rows, columns) {
+export function toCsv<T>(rows: T[], columns: CsvColumn<T>[]): string {
   return [columns.map((c) => cell(c.label)).join(','),
     ...rows.map((r) => columns.map((c) => cell(c.get(r))).join(','))].join('\r\n');
 }
 
-export function download(name, text) {
+export function download(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a); a.click(); a.remove();

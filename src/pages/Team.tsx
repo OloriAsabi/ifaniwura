@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { loadTeam, updateProfile } from '../data';
 import { dateTime, friendlyError } from '../format';
+import type { PageProps, Profile } from '../types';
 
-export default function Team({ profile, locations, notify }) {
-  const [team, setTeam] = useState(null);
+export default function Team({ profile, locations, notify }: PageProps) {
+  const [team, setTeam] = useState<Profile[] | null>(null);
   const [err, setErr] = useState('');
 
   const load = () => loadTeam().then(setTeam).catch((e) => setErr(friendlyError(e)));
   useEffect(() => { load(); }, []);
 
-  const change = async (p, fields, msg) => {
+  const change = async (p: Profile, fields: Parameters<typeof updateProfile>[1], msg: string) => {
     setErr('');
     try { await updateProfile(p.id, fields); notify(msg); load(); }
     catch (e) { setErr(friendlyError(e)); }

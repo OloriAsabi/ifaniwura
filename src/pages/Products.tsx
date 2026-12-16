@@ -1,31 +1,63 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { supabase } from '../supabase';
 import { go, readRoute } from '../route';
 import { saveProduct, setRecipe } from '../data';
 import { friendlyError, money, num, qty } from '../format';
 import { parseCsv, toCsv, download } from '../csv';
+import type { ItemKind, Location, NewMovement, PageProps, RecipeLine, StockItem } from '../types';
 
-const BLANK = { sku: '', name: '', category: '', unit: 'pcs', kind: 'product', recipe: [], cost_price: '', sell_price: '', sell_price_gbp: '', reorder_level: '', active: true };
+// Number fields hold the input's text while editing.
+type NumText = number | string;
+interface FormState {
+  id?: string;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  kind: ItemKind;
+  recipe: RecipeLine[];
+  cost_price: NumText;
+  sell_price: NumText;
+  sell_price_gbp: NumText;
+  reorder_level: NumText;
+  active: boolean;
+}
+
+interface ImportRow {
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  kind: ItemKind;
+  cost_price: number;
+  sell_price: number;
+  sell_price_gbp: number;
+  reorder_level: number;
+  opening: Record<string, number>;
+  exists: boolean;
+}
+
+const BLANK: FormState = { sku: '', name: '', category: '', unit: 'pcs', kind: 'product', recipe: [], cost_price: '', sell_price: '', sell_price_gbp: '', reorder_level: '', active: true };
 // type: "product" (or empty) for things you sell, "material" for things used to make them.
 const BASE_COLUMNS = ['sku', 'name', 'type', 'category', 'unit', 'cost_price', 'sell_price', 'sell_price_gbp', 'reorder_level'];
 // One opening-stock column per store, e.g. opening_lagos, opening_abuja, opening_uk.
-const openingCol = (l) => `opening_${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+const openingCol = (l: Location) => `opening_${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
 
-export default function Products({ stock, locations, refresh, notify }) {
+export default function Products({ stock, locations, refresh, notify }: PageProps) {
   const { id } = readRoute();
-  const editing = id === 'new' ? BLANK : stock?.find((p) => p.id === id);
+  const editing: FormState | undefined = id === 'new' ? BLANK : stock?.find((p) => p.id === id);
   const [importing, setImporting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [view, setView] = useState('product');
+  const [view, setView] = useState<ItemKind>('product');
 
   const list = useMemo(() => (stock ?? []).filter((p) => p.kind === view && (showArchived || p.active)), [stock, showArchived, view]);
 
   if (!stock) return <p className="muted pad">Loading…</p>;
   if (id && editing) {
-    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} onDone={async (msg) => { if (msg) { notify(msg); await refresh(); } go('products'); }} />;
+    return <ProductForm initial={editing} materials={stock.filter((p) => p.kind === 'material' && p.active)} onDone={async (msg?: string) => { if (msg) { notify(msg); await refresh(); } go('products'); }} />;
   }
 
-  const exportStock = () => download(`ifaniwura-stock-${new Date().toLocaleDateString('en-CA')}.csv`, toCsv(stock, [
+  const exportStock = () => download(`ifaniwura-stock-${new Date().toLocaleDateString('en-CA')}.csv`, toCsv<StockItem>(stock, [
     { label: 'sku', get: (p) => p.sku },
     { label: 'name', get: (p) => p.name },
     { label: 'type', get: (p) => p.kind },
@@ -35,7 +67,7 @@ export default function Products({ stock, locations, refresh, notify }) {
     { label: 'sell_price', get: (p) => p.sell_price },
     { label: 'sell_price_gbp', get: (p) => p.sell_price_gbp },
     { label: 'reorder_level', get: (p) => p.reorder_level },
-    ...locations.map((l) => ({ label: `on_hand_${openingCol(l).slice(8)}`, get: (p) => p.perStore[l.id] ?? 0 })),
+    ...locations.map((l) => ({ label: `on_hand_${openingCol(l).slice(8)}`, get: (p: StockItem) => p.perStore[l.id] ?? 0 })),
     { label: 'on_hand_total', get: (p) => p.total },
     { label: 'stock_value_ngn', get: (p) => p.total * Number(p.cost_price) },
     { label: 'active', get: (p) => (p.active ? 'yes' : 'no') },
@@ -51,7 +83,7 @@ export default function Products({ stock, locations, refresh, notify }) {
           <button className="ghost" onClick={exportStock} disabled={!stock.length}>Download stock CSV</button>
         </div>
       </div>
-      {importing && <Import stock={stock} locations={locations} onDone={async (msg) => { setImporting(false); notify(msg); await refresh(); }} />}
+      {importing && <Import stock={stock} locations={locations} onDone={async (msg: string) => { setImporting(false); notify(msg); await refresh(); }} />}
       <div className="seg" role="group" aria-label="Show">
         <button type="button" className={view === 'product' ? 'on' : ''} onClick={() => setView('product')}>Products you sell ({num(stock.filter((p) => p.kind === 'product' && p.active).length)})</button>
         <button type="button" className={view === 'material' ? 'on' : ''} onClick={() => setView('material')}>Materials ({num(stock.filter((p) => p.kind === 'material' && p.active).length)})</button>
@@ -84,17 +116,17 @@ export default function Products({ stock, locations, refresh, notify }) {
   );
 }
 
-function ProductForm({ initial, materials, onDone }) {
-  const [f, setF] = useState({ ...initial });
+function ProductForm({ initial, materials, onDone }: { initial: FormState; materials: StockItem[]; onDone: (msg?: string) => void }) {
+  const [f, setF] = useState<FormState>({ ...initial });
   const [lines, setLines] = useState(initial.recipe.map((r) => ({ material_id: r.material_id, quantity: String(r.quantity) })));
   const isMaterial = f.kind === 'material';
   const matById = Object.fromEntries(materials.map((m) => [m.id, m]));
   const recipeCost = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * Number(matById[l.material_id]?.cost_price ?? 0), 0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const set = (k: keyof FormState) => (e: ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     const recipe = isMaterial ? [] : lines.filter((l) => l.material_id);
@@ -178,9 +210,9 @@ function ProductForm({ initial, materials, onDone }) {
   );
 }
 
-function Import({ stock, locations, onDone }) {
-  const [rows, setRows] = useState(null);
-  const [problems, setProblems] = useState([]);
+function Import({ stock, locations, onDone }: { stock: StockItem[]; locations: Location[]; onDone: (msg: string) => void }) {
+  const [rows, setRows] = useState<ImportRow[] | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const known = useMemo(() => new Map(stock.map((p) => [p.sku.toLowerCase(), p])), [stock]);
@@ -191,18 +223,18 @@ function Import({ stock, locations, onDone }) {
     + ['DRS-001', 'Adire maxi dress', 'product', 'Dresses', 'pcs', 0, 45000, 120, 5, ...locations.map((_, i) => [10, 4, 0][i] ?? 0)].join(',') + '\r\n'
     + ['FAB-001', 'Indigo adire fabric', 'material', 'Fabric', 'm', 3500, 0, 0, 20, ...locations.map((_, i) => [60, 0, 0][i] ?? 0)].join(',') + '\r\n');
 
-  const read = async (file) => {
+  const read = async (file: File) => {
     setErr(''); setRows(null);
     const parsed = parseCsv(await file.text());
-    const bad = [];
+    const bad: string[] = [];
     const seen = new Set();
-    const ok = parsed.map((r, i) => {
+    const ok = parsed.map((r, i): ImportRow | null => {
       const line = i + 2;
       const sku = r.sku?.trim();
       if (!sku || !r.name?.trim()) { bad.push(`Row ${line}: needs sku and name`); return null; }
       if (seen.has(sku.toLowerCase())) { bad.push(`Row ${line}: SKU ${sku} appears twice`); return null; }
       seen.add(sku.toLowerCase());
-      const n = (v) => Number(String(v ?? '').replace(/[₦,\s]/g, '')) || 0;
+      const n = (v: string | undefined) => Number(String(v ?? '').replace(/[₦,\s]/g, '')) || 0;
       return {
         sku, name: r.name.trim(), category: r.category ?? '', unit: r.unit || 'pcs',
         kind: /^mat/i.test(r.type ?? '') ? 'material' : 'product',
@@ -212,24 +244,25 @@ function Import({ stock, locations, onDone }) {
         opening: Object.fromEntries(locations.map((l) => [l.id, Math.max(0, /^mat/i.test(r.type ?? '') ? n(r[openingCol(l)]) : Math.floor(n(r[openingCol(l)])))])),
         exists: known.has(sku.toLowerCase()),
       };
-    }).filter(Boolean);
+    }).filter((r): r is ImportRow => r !== null);
     setProblems(bad);
     setRows(ok);
   };
 
   const run = async () => {
+    if (!rows) return;
     setBusy(true); setErr('');
     try {
-      const payload = rows.map(({ opening, exists, ...p }) => p);
+      const payload = rows.map(({ opening: _o, exists: _e, ...p }) => p);
       const { data, error } = await supabase.from('products').upsert(payload, { onConflict: 'sku' }).select('id, sku');
       if (error) throw error;
       // Opening stock only for products new in this import: for an existing
       // product it would be counted on top of what is already recorded.
-      const ids = new Map(data.map((p) => [p.sku, p.id]));
+      const ids = new Map((data as { id: string; sku: string }[]).map((p) => [p.sku, p.id]));
       const openings = rows.filter((r) => !r.exists).flatMap((r) => locations
         .filter((l) => r.opening[l.id] > 0)
-        .map((l) => ({
-          product_id: ids.get(r.sku), location_id: l.id, kind: 'opening', quantity: r.opening[l.id],
+        .map((l): NewMovement => ({
+          product_id: ids.get(r.sku)!, location_id: l.id, kind: 'opening', quantity: r.opening[l.id],
           unit_price: l.currency === 'NGN' ? r.cost_price : null, note: 'Imported opening stock',
         })));
       if (openings.length) {
@@ -249,7 +282,7 @@ function Import({ stock, locations, onDone }) {
       <p>Save your spreadsheet as CSV with these columns: <code>{columns.join(', ')}</code>. A row whose SKU already exists updates that product.</p>
       <div className="actions">
         <button className="ghost" type="button" onClick={template}>Download template</button>
-        <label className="file">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={(e) => e.target.files[0] && read(e.target.files[0])} /></label>
+        <label className="file">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={(e) => { const file = e.target.files?.[0]; if (file) read(file); }} /></label>
       </div>
       {problems.length > 0 && <ul className="error">{problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{problems.length > 10 && <li>…and {problems.length - 10} more</li>}</ul>}
       {rows && (

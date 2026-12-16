@@ -1,19 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { go } from '../route';
 import { lowStores, money, num, qty } from '../format';
+import type { ItemKind, PageProps, StockItem } from '../types';
 
-export default function Stock({ stock, locations, store, storeId }) {
+export default function Stock({ stock, locations, store, storeId }: PageProps) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
-  const [view, setView] = useState('product');
+  const [view, setView] = useState<ItemKind>('product');
 
   const viewed = useMemo(() => (store ? [store] : locations), [store, locations]);
   const allActive = useMemo(() => (stock ?? []).filter((p) => p.active), [stock]);
   const active = useMemo(() => allActive.filter((p) => p.kind === view), [allActive, view]);
   const hasMaterials = allActive.some((p) => p.kind === 'material');
   const lowMaterials = useMemo(() => allActive.filter((p) => p.kind === 'material' && lowStores(p, viewed).length).length, [allActive, viewed]);
-  const lowOf = (p) => lowStores(p, viewed);
+  const lowOf = (p: StockItem) => lowStores(p, viewed);
   const low = useMemo(() => active.filter((p) => lowStores(p, viewed).length), [active, viewed]);
   const categories = useMemo(() => [...new Set(active.map((p) => p.category).filter(Boolean))].sort(), [active]);
   const totals = useMemo(() => ({

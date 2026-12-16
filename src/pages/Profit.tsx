@@ -1,13 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { deleteExpense, loadExpenses, loadProfit, saveExpense, saveRate } from '../data';
 import { friendlyError, money, moneyWhole, num, pct, qty, symbol } from '../format';
 import { toCsv, download } from '../csv';
+import type { Currency, Expense, Location, PageProps, ProfitLine } from '../types';
+
+type PeriodKey = 'month' | 'last' | 'quarter' | 'year' | 'custom';
+type Rates = PageProps['rates'];
+interface Tally { id: string; units: number; revenue: number; cost: number }
 
 const CATEGORIES = ['Rent', 'Salaries', 'Electricity / diesel', 'Transport & shipping', 'Marketing', 'Packaging', 'Bank & card fees', 'Repairs', 'Other'];
 
-const startOfMonth = (d, add = 0) => new Date(d.getFullYear(), d.getMonth() + add, 1);
-const isoDay = (d) => d.toLocaleDateString('en-CA');
-const PERIODS = {
+const startOfMonth = (d: Date, add = 0) => new Date(d.getFullYear(), d.getMonth() + add, 1);
+const isoDay = (d: Date) => d.toLocaleDateString('en-CA');
+const PERIODS: Record<PeriodKey, { label: string; range?: (t: Date) => [Date, Date] }> = {
   month: { label: 'This month', range: (t) => [startOfMonth(t), startOfMonth(t, 1)] },
   last: { label: 'Last month', range: (t) => [startOfMonth(t, -1), startOfMonth(t)] },
   quarter: { label: 'Last 3 months', range: (t) => [startOfMonth(t, -2), startOfMonth(t, 1)] },
@@ -15,17 +20,18 @@ const PERIODS = {
   custom: { label: 'Choose dates' },
 };
 
-export default function Profit({ stock, locations, store, storeId, rates, refresh, notify }) {
-  const [period, setPeriod] = useState('month');
+export default function Profit({ stock, locations, store, storeId, rates, refresh, notify }: PageProps) {
+  const [period, setPeriod] = useState<PeriodKey>('month');
   const [custom, setCustom] = useState(() => ({ from: isoDay(startOfMonth(new Date())), to: isoDay(new Date()) }));
-  const [lines, setLines] = useState(null);
-  const [expenses, setExpenses] = useState(null);
+  const [lines, setLines] = useState<ProfitLine[] | null>(null);
+  const [expenses, setExpenses] = useState<Expense[] | null>(null);
   const [err, setErr] = useState('');
   const [adding, setAdding] = useState(false);
 
   // [from, to): `to` is the day after the last day shown.
-  const [from, to] = useMemo(() => {
-    if (period !== 'custom') return PERIODS[period].range(new Date());
+  const [from, to] = useMemo((): [Date, Date] => {
+    const range = PERIODS[period].range;
+    if (range) return range(new Date());
     const f = new Date(`${custom.from}T00:00`);
     const t = new Date(`${custom.to}T00:00`); t.setDate(t.getDate() + 1);
     return [f, t];
@@ -43,8 +49,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
   useEffect(() => { setLines(null); setExpenses(null); load(); }, [load]);
 
   const byId = useMemo(() => Object.fromEntries((stock ?? []).map((p) => [p.id, p])), [stock]);
-  const storeName = (id) => locations.find((l) => l.id === id)?.name ?? 'Whole company';
-  const rateFor = (cur) => (cur === 'NGN' ? 1 : rates[cur] ?? null);
+  const rateFor = (cur: Currency): number | null => (cur === 'NGN' ? 1 : rates[cur] ?? null);
   const foreign = [...new Set(locations.map((l) => l.currency).filter((c) => c !== 'NGN'))];
 
   const r = useMemo(() => {
@@ -59,9 +64,9 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
       const rate = e.fx_rate != null ? Number(e.fx_rate) : rateFor(e.currency);
       return { ...e, ngn: rate == null ? null : Number(e.amount) * rate };
     });
-    const sum = (list, k) => list.reduce((s, x) => s + (x[k] ?? 0), 0);
+    const sum = <T,>(list: T[], k: keyof T) => list.reduce((s, x) => s + ((x[k] as number | null) ?? 0), 0);
 
-    const productMap = {};
+    const productMap: Record<string, Tally> = {};
     for (const l of sales) {
       const p = (productMap[l.product_id] ??= { id: l.product_id, units: 0, revenue: 0, cost: 0 });
       p.units += l.units; p.revenue += l.revenue; p.cost += l.cost;
@@ -81,9 +86,9 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     const lossRows = Object.values(losses.reduce((m, l) => {
       const x = (m[l.product_id] ??= { id: l.product_id, units: 0, cost: 0 });
       x.units += l.units; x.cost += l.cost; return m;
-    }, {})).filter((x) => Math.abs(x.cost) > 0.005 || x.units).map((x) => ({ ...x, item: byId[x.id] })).sort((a, b) => b.cost - a.cost);
+    }, {} as Record<string, Omit<Tally, 'revenue'>>)).filter((x) => Math.abs(x.cost) > 0.005 || x.units).map((x) => ({ ...x, item: byId[x.id] })).sort((a, b) => b.cost - a.cost);
 
-    const overByCat = Object.entries(exp.reduce((m, e) => { m[e.category] = (m[e.category] ?? 0) + (e.ngn ?? 0); return m; }, {}))
+    const overByCat = Object.entries(exp.reduce((m, e) => { m[e.category] = (m[e.category] ?? 0) + (e.ngn ?? 0); return m; }, {} as Record<string, number>))
       .sort((a, b) => b[1] - a[1]);
 
     const revenue = sum(sales, 'revenue'), cogs = sum(sales, 'cost'), lost = sum(losses, 'cost'), over = sum(exp, 'ngn');
@@ -98,7 +103,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     };
   }, [lines, expenses, storeId, locations, byId, rates]);
 
-  const exportCsv = () => download(`ifaniwura-profit-${isoDay(from)}-to-${isoDay(new Date(to - 1))}${store ? '-' + store.name.toLowerCase() : ''}.csv`, toCsv(r.products, [
+  const exportCsv = () => r && download(`ifaniwura-profit-${isoDay(from)}-to-${isoDay(new Date(to.getTime() - 1))}${store ? '-' + store.name.toLowerCase() : ''}.csv`, toCsv(r.products, [
     { label: 'SKU', get: (p) => p.item?.sku },
     { label: 'Product', get: (p) => p.item?.name },
     { label: 'Units sold', get: (p) => p.units },
@@ -108,7 +113,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     { label: 'Margin', get: (p) => pct(p.profit, p.revenue) },
   ]));
 
-  const removeExpense = async (e) => {
+  const removeExpense = async (e: Expense) => {
     try { await deleteExpense(e.id); notify(`Removed ${e.category} ${money(e.amount, e.currency)}`); await load(); }
     catch (e2) { setErr(friendlyError(e2)); }
   };
@@ -117,16 +122,16 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
     <>
       <h1 className="page-title">Profit{store ? ` · ${store.name}` : ''}</h1>
       <div className="filters">
-        <select value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period">
+        <select value={period} onChange={(e) => setPeriod(e.target.value as PeriodKey)} aria-label="Period">
           {Object.entries(PERIODS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
         {period === 'custom' && <>
           <input type="date" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} aria-label="From" />
           <input type="date" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} aria-label="To" />
         </>}
-        {r?.products.length > 0 && <button className="ghost" onClick={exportCsv}>Download CSV</button>}
+        {r && r.products.length > 0 && <button className="ghost" onClick={exportCsv}>Download CSV</button>}
       </div>
-      <p className="muted small">{from.toLocaleDateString('en-GB', { dateStyle: 'medium' })} – {new Date(to - 1).toLocaleDateString('en-GB', { dateStyle: 'medium' })}. All amounts in ₦; UK sales and £ costs are converted at the rate on the day they were recorded.</p>
+      <p className="muted small">{from.toLocaleDateString('en-GB', { dateStyle: 'medium' })} – {new Date(to.getTime() - 1).toLocaleDateString('en-GB', { dateStyle: 'medium' })}. All amounts in ₦; UK sales and £ costs are converted at the rate on the day they were recorded.</p>
 
       {err && <p className="error">{err}</p>}
       {!r ? <p className="muted pad">{err ? '' : 'Working it out…'}</p> : <>
@@ -216,7 +221,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
           <h2>Overheads</h2>
           <button className={adding ? 'ghost' : ''} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add an expense'}</button>
         </div>
-        {adding && <ExpenseForm locations={locations} storeId={storeId} rates={rates} onSaved={async (msg) => { setAdding(false); notify(msg); await load(); }} />}
+        {adding && <ExpenseForm locations={locations} storeId={storeId} rates={rates} onSaved={async (msg: string) => { setAdding(false); notify(msg); await load(); }} />}
         {r.overByCat.length > 0 && (
           <p className="chips">{r.overByCat.map(([c, v]) => <span key={c}>{c} <b>{money(v)}</b></span>)}</p>
         )}
@@ -241,7 +246,7 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
           </div>
         )}
 
-        {foreign.length > 0 && <RateBox currencies={foreign} rates={rates} onSaved={async (msg) => { notify(msg); await refresh(); }} />}
+        {foreign.length > 0 && <RateBox currencies={foreign} rates={rates} onSaved={async (msg: string) => { notify(msg); await refresh(); }} />}
 
         <details className="card explain">
           <summary>How profit is worked out</summary>
@@ -258,8 +263,8 @@ export default function Profit({ stock, locations, store, storeId, rates, refres
   );
 }
 
-function Warnings({ r, foreign, rates }) {
-  const notes = [];
+function Warnings({ r, foreign, rates }: { r: { noRate: number; unpriced: number; noCost: string[]; expNoRate: number }; foreign: Currency[]; rates: Rates }) {
+  const notes: string[] = [];
   const missing = foreign.filter((c) => !rates[c]);
   if (missing.length) notes.push(`Set the exchange rate for ${missing.map((c) => symbol(c)).join(', ')} below, or UK sales and £ costs count as nothing.`);
   if (r.noRate) notes.push(`${num(r.noRate)} sale lines were recorded before an exchange rate was set; they use today's rate.`);
@@ -270,14 +275,14 @@ function Warnings({ r, foreign, rates }) {
   return <div className="card warn"><ul>{notes.map((n) => <li key={n}>{n}</li>)}</ul></div>;
 }
 
-function ExpenseForm({ locations, storeId, rates, onSaved }) {
-  const [f, setF] = useState({ spent_on: isoDay(new Date()), category: '', amount: '', currency: 'NGN', location_id: storeId || '', note: '' });
+function ExpenseForm({ locations, storeId, rates, onSaved }: { locations: Location[]; storeId: string; rates: Rates; onSaved: (msg: string) => Promise<void> }) {
+  const [f, setF] = useState<{ spent_on: string; category: string; amount: string; currency: Currency; location_id: string; note: string }>({ spent_on: isoDay(new Date()), category: '', amount: '', currency: 'NGN', location_id: storeId || '', note: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const currencies = ['NGN', ...new Set(locations.map((l) => l.currency).filter((c) => c !== 'NGN'))];
+  const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const currencies: Currency[] = ['NGN', ...new Set(locations.map((l) => l.currency).filter((c) => c !== 'NGN'))];
 
-  const save = async (e) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     if (!f.category.trim()) { setErr('Say what the expense was.'); return; }
@@ -318,12 +323,12 @@ function ExpenseForm({ locations, storeId, rates, onSaved }) {
   );
 }
 
-function RateBox({ currencies, rates, onSaved }) {
-  const [vals, setVals] = useState(() => Object.fromEntries(currencies.map((c) => [c, rates[c] ? String(rates[c]) : ''])));
+function RateBox({ currencies, rates, onSaved }: { currencies: Currency[]; rates: Rates; onSaved: (msg: string) => Promise<void> }) {
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(currencies.map((c) => [c, rates[c] ? String(rates[c]) : ''])));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const save = async (c) => {
+  const save = async (c: Currency) => {
     const v = Number(vals[c]);
     if (!(v > 0)) { setErr('Enter a rate above 0.'); return; }
     setBusy(true); setErr('');
