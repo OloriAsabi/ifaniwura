@@ -298,5 +298,11 @@ export async function deletePatientFile(f: PatientFile): Promise<void> {
 // ── Undo (owner only): reversing entries, so the history still adds up ──
 export const undoMovement = async (id: number, reason: string) =>
   unwrap<number>(await supabase.rpc('undo_movement', { p_movement: id, p_reason: reason }));
+// Deletes a product or material with nothing real behind it (see delete_product), and its photo.
+export async function deleteProduct(id: string): Promise<void> {
+  const photo = unwrap<string | null>(await supabase.rpc('delete_product', { p_product: id }));
+  if (photo) await removeProductPhoto(photo).catch(() => undefined);
+}
+
 export const undoProduction = async (id: string, reason: string) =>
   unwrap<null>(await supabase.rpc('undo_production', { p_run: id, p_reason: reason }));

@@ -320,6 +320,34 @@ await refused('a batch already partly sold is undone', async () => {
   return as(U.owner, `select undo_production($1, 'x')`, [r2]);
 }, /Not enough stock/);
 
+console.log('Deleting products');
+await ok('owner deletes a product that was never used', async () => {
+  const id = (await one(U.owner, `insert into products (sku, name) values ('DEL-1', 'Demo item') returning id`)).id;
+  await as(U.owner, `select delete_product($1)`, [id]);
+  eq((await as(U.owner, `select 1 from products where id = $1`, [id])).rows.length, 0);
+});
+await ok('owner deletes an item whose entries and batch were all undone', async () => {
+  const mat = (await one(U.owner, `insert into products (sku, name, kind) values ('DEL-M', 'Demo material', 'material') returning id`)).id;
+  const prod = (await one(U.owner, `insert into products (sku, name) values ('DEL-P', 'Demo jar') returning id`)).id;
+  const rec = (await one(U.owner, `insert into stock_movements (product_id, location_id, kind, quantity, unit_price) values ($1, $2, 'receive', 10, 100) returning id`, [mat, loc.Lagos])).id;
+  await as(U.owner, `select set_recipe($1, $2::jsonb)`, [prod, JSON.stringify([{ material_id: mat, quantity: 1 }])]);
+  const run = (await one(U.owner, `select record_production($1, $2, 3) id`, [prod, loc.Lagos])).id;
+  await refused('deleting a material still in a recipe', () => as(U.owner, `select delete_product($1)`, [mat]), /used to make Demo jar/);
+  await refused('deleting a product with a live batch', () => as(U.owner, `select delete_product($1)`, [prod]), /stock entries|batches/);
+  await as(U.owner, `select undo_production($1, 'demo')`, [run]);
+  await as(U.owner, `select delete_product($1)`, [prod]);
+  eq((await as(U.owner, `select 1 from production_runs where id = $1`, [run])).rows.length, 0);
+  await refused('deleting a material with a delivery not undone', () => as(U.owner, `select delete_product($1)`, [mat]), /still has stock entries/);
+  await as(U.owner, `select undo_movement($1, 'demo')`, [rec]);
+  await as(U.owner, `select delete_product($1)`, [mat]);
+  eq((await as(U.owner, `select 1 from stock_movements where product_id = $1`, [mat])).rows.length, 0);
+});
+await refused('owner deletes a product that was sold', () => as(U.owner, `select delete_product($1)`, [P]), /sales on receipts|still has stock/);
+await refused('staff deletes a product', async () => {
+  const id = (await one(U.owner, `insert into products (sku, name) values ('DEL-2', 'Demo 2') returning id`)).id;
+  return as(U.lagos, `select delete_product($1)`, [id]);
+}, /Only the owner/);
+
 console.log('Special requests');
 let RQ;
 await ok('Lagos staff take a custom order with a deposit', async () => {

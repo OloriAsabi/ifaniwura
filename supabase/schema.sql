@@ -692,6 +692,58 @@ revoke all on function public.undo_production(uuid, text) from public, anon;
 grant execute on function public.undo_movement(bigint, text) to authenticated;
 grant execute on function public.undo_production(uuid, text) to authenticated;
 
+-- ── Deleting a product or material (owner only) ────────────────────────────
+-- Only something with nothing real behind it: never sold, never transferred,
+-- not in another product's recipe, and every stock entry already undone (or
+-- none at all). Its undone entries and undone batches go with it; they cancel
+-- out, so no count or profit changes. Anything else is archived instead.
+create or replace function public.delete_product(p_product uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  item public.products;
+  used text;
+  runs uuid[];
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can delete a product' using errcode = '42501';
+  end if;
+  select * into item from public.products where id = p_product for update;
+  if not found then raise exception 'Product not found' using errcode = 'P0002'; end if;
+
+  select string_agg(p.name, ', ' order by p.name) into used
+    from public.product_materials pm join public.products p on p.id = pm.product_id
+   where pm.material_id = p_product;
+  if used is not null then
+    raise exception '% is used to make %. Take it out of those recipes first, or archive it.', item.name, used using errcode = '23503';
+  end if;
+  if exists (select 1 from public.stock_movements where product_id = p_product and kind in ('sale', 'return')) then
+    raise exception '% has sales on receipts, so it cannot be deleted. Archive it instead (Edit, untick Active).', item.name using errcode = '23503';
+  end if;
+  if exists (select 1 from public.transfers where product_id = p_product) then
+    raise exception '% has been sent between stores, so it cannot be deleted. Archive it instead.', item.name using errcode = '23503';
+  end if;
+  if exists (select 1 from public.stock_movements m
+              where m.product_id = p_product and m.reverses is null
+                and not exists (select 1 from public.stock_movements r where r.reverses = m.id)) then
+    raise exception '% still has stock entries. Undo them first (each has Undo in its History), or archive it instead.', item.name using errcode = '23503';
+  end if;
+  if exists (select 1 from public.production_runs where product_id = p_product and undone_at is null) then
+    raise exception '% has batches that are not undone. Undo them first, or archive it instead.', item.name using errcode = '23503';
+  end if;
+
+  -- Undone batches of this product, with every line they wrote (their own
+  -- materials' lines included: each was reversed, so they cancel out).
+  select coalesce(array_agg(id), '{}') into runs from public.production_runs where product_id = p_product;
+  delete from public.stock_movements where (product_id = p_product or production_id = any (runs)) and reverses is not null;
+  delete from public.stock_movements where product_id = p_product or production_id = any (runs);
+  delete from public.production_runs where id = any (runs);
+  delete from public.products where id = p_product;
+  return item.image_url;
+end $$;
+
+revoke all on function public.delete_product(uuid) from public, anon;
+grant execute on function public.delete_product(uuid) to authenticated;
+
 -- ── Stock on hand, per store ───────────────────────────────────────────────
 create or replace view public.stock_levels with (security_invoker = true) as
 select m.product_id, m.location_id, sum(m.quantity) as on_hand, max(m.created_at) as last_movement_at

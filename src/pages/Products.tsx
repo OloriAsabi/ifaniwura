@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../supabase';
-import { removeProductPhoto, saveProduct, setRecipe, uploadProductPhoto } from '../data';
+import { deleteProduct, removeProductPhoto, saveProduct, setRecipe, uploadProductPhoto } from '../data';
 import { friendlyError, money, num, qty } from '../format';
 import { parseCsv, toCsv, download } from '../csv';
 import { Thumb } from './Product';
@@ -143,6 +143,14 @@ function ProductForm({ initial, materials, categories, onDone }: { initial: Form
   const missingCost = lines.filter((l) => matById[l.material_id] && !(Number(matById[l.material_id].cost_price) > 0)).map((l) => matById[l.material_id].name);
   const costMatches = Math.abs((Number(f.cost_price) || 0) - calculated) < 0.005;
 
+  const remove = async () => {
+    const what = isMaterial ? 'material' : 'product';
+    if (!window.confirm(`Delete ${initial.name || 'this ' + what} for good? This cannot be undone.\n\nOnly something never sold or sent between stores, with every stock entry undone, can be deleted. Otherwise archive it.`)) return;
+    setBusy(true); setErr('');
+    try { await deleteProduct(f.id!); onDone(`${initial.name} deleted`); }
+    catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
+  };
+
   const pickPhoto = async (file: File) => {
     setPhotoBusy(true); setErr('');
     try {
@@ -256,6 +264,7 @@ function ProductForm({ initial, materials, categories, onDone }: { initial: Form
       <div className="actions">
         <button disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         <button type="button" className="ghost" onClick={() => onDone()} disabled={busy}>Cancel</button>
+        {f.id && <button type="button" className="ghost danger" onClick={remove} disabled={busy}>Delete</button>}
       </div>
     </form>
   );

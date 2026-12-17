@@ -333,3 +333,4 @@ fieldset.checks legend { font-size: 13.5px; font-weight: 600; color: var(--muted
 .form-link summary { cursor: pointer; font-weight: 600; }
 .form-link[open] summary { margin-bottom: 8px; }
 .landed { background: var(--brand-soft); border-radius: var(--radius-sm); padding: 10px 14px; margin: 0 0 14px; }
+.actions .danger { margin-left: auto; color: var(--alarm); border-color: var(--alarm); }
