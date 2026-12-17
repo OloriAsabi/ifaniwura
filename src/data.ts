@@ -76,7 +76,7 @@ export const setRecipe = async (productId: string, lines: RecipeLine[]) =>
   unwrap<null>(await supabase.rpc('set_recipe', { p_product: productId, p_lines: lines }));
 
 export const loadProduction = async (productId: string) => unwrap<ProductionRun[]>(await supabase
-  .from('production_runs').select('*, locations(name), profiles(full_name)')
+  .from('production_runs').select('*, locations(name), profiles!production_runs_created_by_fkey(full_name)')
   .eq('product_id', productId).order('created_at', { ascending: false }).limit(20));
 
 export const loadProfit = async (from: Date, to: Date) =>
