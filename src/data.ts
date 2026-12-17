@@ -89,6 +89,8 @@ export const loadExpenses = async (from: Date, to: Date) => unwrap<Expense[]>(aw
   .gte('spent_on', day(from)).lt('spent_on', day(to)).order('spent_on', { ascending: false }));
 
 export const saveExpense = async (e: NewExpense) => unwrap<Expense>(await supabase.from('expenses').insert(e).select().single());
+// Several lines in one request: all are saved, or none (no half-saved entry to retry and double).
+export const saveExpenses = async (es: NewExpense[]) => unwrap<Expense[]>(await supabase.from('expenses').insert(es).select());
 export const deleteExpense = async (id: string) => unwrap<null>(await supabase.from('expenses').delete().eq('id', id));
 
 // ── Sales and receipts ──

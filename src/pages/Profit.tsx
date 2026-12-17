@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteExpense, loadExpenses, loadProfit, loadPurchases, loadRequestIncome, saveExpense, saveRate } from '../data';
+import { deleteExpense, loadExpenses, loadProfit, loadPurchases, loadRequestIncome, saveExpenses, saveRate } from '../data';
 import { friendlyError, money, moneyWhole, num, pct, qty, symbol } from '../format';
 import { toCsv, download } from '../csv';
 import type { Currency, Expense, Location, Movement, PageProps, ProfitLine, RequestPayment } from '../types';
@@ -302,20 +302,21 @@ function ExpenseForm({ locations, storeId, rates, onSaved }: { locations: Locati
   const setLine = (i: number, k: keyof ExpenseLine) => (e: ChangeEvent<HTMLInputElement>) =>
     setLines(lines.map((l, j) => (j === i ? { ...l, [k]: e.target.value } : l)));
   const currencies: Currency[] = ['NGN', ...new Set(locations.map((l) => l.currency).filter((c) => c !== 'NGN'))];
-  const filled = lines.filter((l) => l.category.trim() || l.amount !== '' || l.note.trim());
+  // A line counts once it has an amount or details; "Add another line" copies the
+  // last line's name, so a spare line with only a name is left out, not an error.
+  const filled = lines.filter((l) => l.amount !== '' || l.note.trim());
   const total = filled.reduce((s, l) => s + (Number(l.amount) || 0), 0);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!filled.length) { setErr('Add at least one line.'); return; }
+    if (!filled.length) { setErr('Enter an amount.'); return; }
     const bad = filled.findIndex((l) => !l.category.trim() || !(Number(l.amount) > 0));
     if (bad >= 0) { setErr(`Line ${lines.indexOf(filled[bad]) + 1}: say what it was and enter an amount above 0.`); return; }
     setBusy(true); setErr('');
     try {
-      for (const l of filled)
-        await saveExpense({ ...f, category: l.category.trim(), amount: Number(l.amount), location_id: f.location_id || null, note: l.note.trim() });
-      onSaved(filled.length === 1 ? `Added ${filled[0].category.trim()}: ${money(total, f.currency)}` : `Added ${filled.length} expenses: ${money(total, f.currency)}`);
+      await saveExpenses(filled.map((l) => ({ ...f, category: l.category.trim(), amount: Number(l.amount), location_id: f.location_id || null, note: l.note.trim() })));
+      await onSaved(filled.length === 1 ? `Added ${filled[0].category.trim()}: ${money(total, f.currency)}` : `Added ${filled.length} expenses: ${money(total, f.currency)}`);
     } catch (e2) { setErr(friendlyError(e2)); setBusy(false); }
   };
 
