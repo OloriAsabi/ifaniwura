@@ -343,16 +343,15 @@ tr.click { cursor: pointer; }
 label.inline { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 600; }
 label.inline .with-unit input { width: 90px; }
 .ok-tag { display: inline-block; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); }
-.ing-row, .step-row { display: grid; gap: 0 10px; align-items: end; padding: 10px 0 0; border-top: 1px solid var(--line); }
-.ing-row { grid-template-columns: 28px repeat(auto-fit, minmax(120px, 1fr)); }
-.step-row { grid-template-columns: 28px repeat(4, minmax(110px, 1fr)); }
-.step-row .span-all { grid-column: 2 / -1; }
-.ing-no { align-self: center; font-weight: 700; color: var(--muted); text-align: center; }
-.row-tools { grid-column: 2 / -1; display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin-bottom: 10px; }
+.ing-row, .step-row { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px 0; margin-bottom: 12px; background: var(--panel); }
+.row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.row-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); column-gap: 12px; align-items: start; }
+.row-fields .span-all { grid-column: 1 / -1; }
+.ing-no { font-weight: 700; color: var(--muted); font-size: 13.5px; }
+.row-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .formula-edit h2 { margin-top: 26px; }
 ol.method { padding-left: 22px; margin: 0; }
 ol.method li { margin-bottom: 10px; }
-@media (max-width: 640px) { .step-row { grid-template-columns: 28px 1fr 1fr; } }
 
 /* Printed documents (formula sheet) */
 .doc { background: #fff; color: #111; max-width: 820px; margin: 16px auto; padding: 28px 32px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 13.5px; position: relative; }
@@ -374,4 +373,8 @@ ol.method li { margin-bottom: 10px; }
   .doc { border: 0; margin: 0; padding: 0; max-width: none; font-size: 11.5pt; }
   .doc table { page-break-inside: auto; }
   .doc tr { page-break-inside: avoid; }
+}
+@media (max-width: 640px) {
+  .doc { padding: 18px 14px; margin: 8px 0; font-size: 12.5px; overflow-x: auto; }
+  .doc-table { min-width: 520px; }
 }

@@ -205,7 +205,16 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
       <datalist id="ing-roles">{ROLES.map((x) => <option key={x} value={x} />)}</datalist>
       {ings.map((r, i) => (
         <div key={i} className="ing-row">
-          <span className="ing-no">{i + 1}</span>
+          <div className="row-head">
+            <span className="ing-no">Ingredient {i + 1}</span>
+            <span className="row-tools">
+              {size > 0 && Number(r.percent) > 0 && <span className="muted small">{amount(Number(r.percent), size, head.batch_unit)}</span>}
+              <button type="button" className="ghost small" disabled={i === 0} onClick={() => setIngs(move(ings, i, -1))} aria-label={`Move ingredient ${i + 1} up`}>↑</button>
+              <button type="button" className="ghost small" disabled={i === ings.length - 1} onClick={() => setIngs(move(ings, i, 1))} aria-label={`Move ingredient ${i + 1} down`}>↓</button>
+              {ings.length > 1 && <button type="button" className="ghost small" onClick={() => setIngs(ings.filter((_, j) => j !== i))} aria-label={`Remove ingredient ${i + 1}`}>✕</button>}
+            </span>
+          </div>
+          <div className="row-fields">
           <label>Ingredient<input value={r.name} onChange={setIng(i, 'name')} placeholder="e.g. Castor oil" /></label>
           <label>{herbal ? 'Scientific name' : 'INCI name'}<input value={r.scientific_name} onChange={setIng(i, 'scientific_name')} placeholder={herbal ? 'Ricinus communis L.' : 'Ricinus Communis Seed Oil'} /></label>
           {herbal && <label>Part used<input value={r.part_used} onChange={setIng(i, 'part_used')} placeholder="Seed, leaf, root…" /></label>}
@@ -214,12 +223,7 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
           <label>Stock material<select value={r.material_id ?? ''} onChange={pickMaterial(i)}><option value="">—</option>{materials.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
           <label>Supplier<input value={r.supplier} onChange={setIng(i, 'supplier')} /></label>
           <label>Grade<input value={r.grade} onChange={setIng(i, 'grade')} placeholder="Cold-pressed, cosmetic…" /></label>
-          <span className="row-tools">
-            {size > 0 && Number(r.percent) > 0 && <span className="muted small">{amount(Number(r.percent), size, head.batch_unit)}</span>}
-            <button type="button" className="ghost small" disabled={i === 0} onClick={() => setIngs(move(ings, i, -1))} aria-label={`Move ingredient ${i + 1} up`}>↑</button>
-            <button type="button" className="ghost small" disabled={i === ings.length - 1} onClick={() => setIngs(move(ings, i, 1))} aria-label={`Move ingredient ${i + 1} down`}>↓</button>
-            {ings.length > 1 && <button type="button" className="ghost small" onClick={() => setIngs(ings.filter((_, j) => j !== i))} aria-label={`Remove ingredient ${i + 1}`}>✕</button>}
-          </span>
+          </div>
         </div>
       ))}
       <div className="actions">
@@ -231,17 +235,21 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
       <p className="muted small">Each step in order, as someone else would need to follow it.</p>
       {steps.map((s, i) => (
         <div key={i} className="step-row">
-          <span className="ing-no">{i + 1}</span>
+          <div className="row-head">
+            <span className="ing-no">Step {i + 1}</span>
+            <span className="row-tools">
+              <button type="button" className="ghost small" disabled={i === 0} onClick={() => setSteps(move(steps, i, -1))} aria-label={`Move step ${i + 1} up`}>↑</button>
+              <button type="button" className="ghost small" disabled={i === steps.length - 1} onClick={() => setSteps(move(steps, i, 1))} aria-label={`Move step ${i + 1} down`}>↓</button>
+              {steps.length > 1 && <button type="button" className="ghost small" onClick={() => setSteps(steps.filter((_, j) => j !== i))} aria-label={`Remove step ${i + 1}`}>✕</button>}
+            </span>
+          </div>
+          <div className="row-fields">
           <label className="span-all">Instruction<textarea value={s.instruction} onChange={setStep(i, 'instruction')} placeholder="e.g. Weigh the castor and coconut oils into the stainless steel pot and warm gently, stirring." /></label>
           <label>Equipment<input value={s.equipment} onChange={setStep(i, 'equipment')} placeholder="Steel pot, scale" /></label>
           <label>Temperature<input value={s.temperature} onChange={setStep(i, 'temperature')} placeholder="40–45°C" /></label>
           <label>Time<input value={s.duration} onChange={setStep(i, 'duration')} placeholder="15 min" /></label>
           <label>Check<input value={s.check_point} onChange={setStep(i, 'check_point')} placeholder="Clear, no lumps" /></label>
-          <span className="row-tools">
-            <button type="button" className="ghost small" disabled={i === 0} onClick={() => setSteps(move(steps, i, -1))} aria-label={`Move step ${i + 1} up`}>↑</button>
-            <button type="button" className="ghost small" disabled={i === steps.length - 1} onClick={() => setSteps(move(steps, i, 1))} aria-label={`Move step ${i + 1} down`}>↓</button>
-            {steps.length > 1 && <button type="button" className="ghost small" onClick={() => setSteps(steps.filter((_, j) => j !== i))} aria-label={`Remove step ${i + 1}`}>✕</button>}
-          </span>
+          </div>
         </div>
       ))}
       <div className="actions"><button type="button" className="ghost" onClick={() => setSteps([...steps, { ...BLANK_STEP }])}>+ Add step</button></div>
