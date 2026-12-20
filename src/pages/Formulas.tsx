@@ -339,7 +339,7 @@ function FormulaView({ id, notify }: PageProps & { id: string }) {
           <tbody>
             {f.formulation_ingredients.map((i, k) => (
               <tr key={k}>
-                <td data-l="#">{k + 1}</td>
+                <td data-l="#" className="no-phone">{k + 1}</td>
                 <td data-l="Ingredient"><b>{i.name}</b>{(i.supplier || i.grade) && <div className="muted small">{[i.grade, i.supplier].filter(Boolean).join(' · ')}</div>}</td>
                 <td data-l={herbal ? 'Scientific name' : 'INCI name'}><i>{i.scientific_name}</i></td>
                 {herbal && <td data-l="Part used">{i.part_used}</td>}
@@ -348,7 +348,7 @@ function FormulaView({ id, notify }: PageProps & { id: string }) {
                 {n > 0 && <td data-l={`For ${fmt(n)} ${f.batch_unit}`} className="r">{amount(Number(i.percent), n, f.batch_unit)}</td>}
               </tr>
             ))}
-            <tr className="total"><td data-l="" /><td data-l="">Total</td><td />{herbal && <td />}<td /><td data-l="Total" className={`r ${isHundred(total) ? '' : 'error'}`}><b>{fmt(total)}%</b></td>{n > 0 && <td data-l="" className="r"><b>{fmt(n)} {f.batch_unit}</b></td>}</tr>
+            <tr className="total"><td data-l="" className="no-phone" /><td data-l="">Total</td><td />{herbal && <td />}<td /><td data-l="Total" className={`r ${isHundred(total) ? '' : 'error'}`}><b>{fmt(total)}%</b></td>{n > 0 && <td data-l="" className="r"><b>{fmt(n)} {f.batch_unit}</b></td>}</tr>
           </tbody>
         </table>
         {!isHundred(total) && <p className="error small">The ingredients add up to {fmt(total)}%, not 100%. Edit the formula before it can be signed.</p>}

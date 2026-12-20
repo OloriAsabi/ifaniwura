@@ -119,6 +119,11 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(''), 3500);
   }, []);
 
+  // On a phone the tab bar scrolls sideways: keep the current tab in view.
+  useEffect(() => {
+    document.querySelector('.tabs a.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [pathname, profile]);
+
   if (!configured) return <Setup />;
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session) return <Login />;
@@ -168,7 +173,7 @@ export default function App() {
             </select>
           ) : <span className="store-tag">{store?.name ?? ''}</span>}
           <button className="ghost small icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>{theme === 'dark' ? '☀' : '☾'}</button>
-          <button className="ghost small" onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <button className="ghost small signout" onClick={() => supabase.auth.signOut()}>Sign out</button>
           <nav className="tabs">
             {tabs.map(([k, l]) => <Link key={k} to={`/${k}`} className={active === k ? 'on' : ''} aria-current={active === k ? 'page' : undefined}>{l}</Link>)}
           </nav>

@@ -378,3 +378,23 @@ ol.method li { margin-bottom: 10px; }
   .doc { padding: 18px 14px; margin: 8px 0; font-size: 12.5px; overflow-x: auto; }
   .doc-table { min-width: 520px; }
 }
+
+/* ── Phones: header on one line, tabs that show they scroll, compact forms ── */
+.tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 24px; }
+@media (max-width: 600px) {
+  .bar-in { flex-wrap: wrap; row-gap: 0; }
+  .bar-in .tabs { margin-top: 4px; }
+  .store-pick { max-width: 9.5em; }
+  .signout { padding: 0 10px; }
+  .stack td.no-phone { display: none; }
+  .row-fields { grid-template-columns: 1fr 1fr; }
+  .row-fields > label:nth-child(-n+2), .row-fields .span-all { grid-column: 1 / -1; }
+  .step-row .row-fields > label:nth-child(2) { grid-column: auto; }
+  .page-title, h1 { overflow-wrap: anywhere; }
+}
+@media (max-width: 420px) {
+  .brand { font-size: 0; gap: 0; }
+  .brand img { width: 36px; }
+}
+/* Amounts never split across lines (a minus sign alone on one line). */
+@media (min-width: 601px) { td.r, th.r { white-space: nowrap; } }
