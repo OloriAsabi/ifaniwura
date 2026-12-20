@@ -11,6 +11,7 @@ import Transfers from './pages/Transfers';
 import Products from './pages/Products';
 import Team from './pages/Team';
 import Profit from './pages/Profit';
+import Formulas from './pages/Formulas';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
 import Patients from './pages/Patients';
@@ -148,7 +149,7 @@ export default function App() {
     ['requests', 'Requests'],
     ['activity', 'Activity'],
     ...(canSeePatients ? [['patients', 'Patients']] as [string, string][] : []),
-    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['team', 'Team']] as [string, string][] : []),
+    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['formulas', 'Formulas'], ['team', 'Team']] as [string, string][] : []),
   ];
   const section = pathname.split('/')[1] || 'stock';
   const active = section === 'product' ? 'stock' : section === 'receipt' ? 'sell' : section;
@@ -187,6 +188,7 @@ export default function App() {
             <Route path="/profit" element={ownerOnly(<Profit {...ctx} />)} />
             <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
             <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />
+            <Route path="/formulas/:id?/:mode?" element={ownerOnly(<Formulas {...ctx} />)} />
             <Route path="/patients" element={clinicOnly(<Patients {...ctx} />)} />
             <Route path="/patients/:id" element={clinicOnly(<Patient {...ctx} />)} />
             <Route path="*" element={<Navigate to="/stock" replace />} />

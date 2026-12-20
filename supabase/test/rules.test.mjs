@@ -348,6 +348,53 @@ await refused('staff deletes a product', async () => {
   return as(U.lagos, `select delete_product($1)`, [id]);
 }, /Only the owner/);
 
+console.log('Formulas');
+const HEAD = { code: 'frm-hair', title: 'Herbal hair oil', category: 'cosmetic', batch_size: '20', batch_unit: 'kg' };
+const ING = [{ name: 'Coconut oil', role: 'Base oil', percent: 60 }, { name: 'Castor oil', role: 'Carrier oil', percent: 30 }, { name: 'Rosemary oil', role: 'Essential oil', percent: 9 }];
+const STEPS = [{ instruction: 'Warm the base oils to 40°C', temperature: '40°C' }];
+let F1;
+await ok('owner saves a draft formula with ingredients and steps', async () => {
+  F1 = (await one(U.owner, `select save_formulation(null, $1::jsonb, $2::jsonb, $3::jsonb) id`, [JSON.stringify(HEAD), JSON.stringify(ING), JSON.stringify(STEPS)])).id;
+  const f = await one(U.owner, `select code, version, status from formulations where id = $1`, [F1]);
+  eq(f.code, 'FRM-HAIR'); eq(f.version, 1); eq(f.status, 'draft');
+  eq(Number((await one(U.owner, `select sum(percent) s from formulation_ingredients where formulation_id = $1`, [F1])).s), 99);
+});
+await refused('staff reads formulas', async () => { const r = await as(U.lagos, `select * from formulations`); return r.rows.length ? r : { affectedRows: 0 }; });
+await refused('staff saves a formula', () => as(U.lagos, `select save_formulation(null, $1::jsonb, '[]', '[]')`, [JSON.stringify({ ...HEAD, code: 'X' })]), /Only the owner/);
+await refused('staff writes a formula row directly', () => as(U.lagos, `insert into formulations (code, title) values ('X', 'x')`), /permission denied|row-level/);
+await refused('owner writes a formula row directly', () => as(U.owner, `insert into formulations (code, title) values ('Y', 'y')`), /permission denied|row-level/);
+await refused('signing a formula that adds up to 99%', () => as(U.owner, `select sign_formulation($1, 'prepared', 'Ade')`, [F1]), /add up to 99 percent/);
+await ok('owner corrects the draft to 100%', async () => {
+  await as(U.owner, `select save_formulation($1, $2::jsonb, $3::jsonb, $4::jsonb)`, [F1, JSON.stringify(HEAD), JSON.stringify([...ING, { name: 'Vitamin E', role: 'Antioxidant', percent: 1 }]), JSON.stringify(STEPS)]);
+  eq(Number((await one(U.owner, `select count(*) n from formulation_ingredients where formulation_id = $1`, [F1])).n), 4);
+});
+await refused('approving before it is signed as prepared', () => as(U.owner, `select sign_formulation($1, 'approved', 'MD')`, [F1]), /signed as prepared/);
+await ok('prepared, witnessed and approved', async () => {
+  await as(U.owner, `select sign_formulation($1, 'prepared', 'Ade', 'Formulator')`, [F1]);
+  eq((await one(U.owner, `select status from formulations where id = $1`, [F1])).status, 'signed');
+  await as(U.owner, `select sign_formulation($1, 'witnessed', 'Bisi')`, [F1]);
+  await as(U.owner, `select unsign_formulation($1, 'witnessed')`, [F1]);
+  await as(U.owner, `select sign_formulation($1, 'witnessed', 'Bisi O.')`, [F1]);
+  await as(U.owner, `select sign_formulation($1, 'approved', 'MD', 'Managing Director')`, [F1]);
+  eq((await one(U.owner, `select status from formulations where id = $1`, [F1])).status, 'approved');
+});
+await refused('changing a signed version', () => as(U.owner, `select save_formulation($1, $2::jsonb, '[]', '[]')`, [F1, JSON.stringify(HEAD)]), /cannot be changed/);
+await refused('removing a signature from an approved version', () => as(U.owner, `select unsign_formulation($1, 'witnessed')`, [F1]), /approved version/);
+await refused('deleting a signed version', () => as(U.owner, `select delete_formulation($1)`, [F1]), /kept as the record/);
+let F2;
+await ok('a new version copies the formula as a draft', async () => {
+  F2 = (await one(U.owner, `select new_formulation_version($1) id`, [F1])).id;
+  const f = await one(U.owner, `select version, status, based_on from formulations where id = $1`, [F2]);
+  eq(f.version, 2); eq(f.status, 'draft'); eq(f.based_on, F1);
+  eq(Number((await one(U.owner, `select count(*) n from formulation_ingredients where formulation_id = $1`, [F2])).n), 4);
+  eq(Number((await one(U.owner, `select count(*) n from formulation_signoffs where formulation_id = $1`, [F2])).n), 0);
+});
+await refused('a second draft of the same formula', () => as(U.owner, `select new_formulation_version($1)`, [F1]), /already a draft/);
+await ok('owner deletes an unsigned draft', async () => {
+  await as(U.owner, `select delete_formulation($1)`, [F2]);
+  eq((await as(U.owner, `select 1 from formulations where id = $1`, [F2])).rows.length, 0);
+});
+
 console.log('Special requests');
 let RQ;
 await ok('Lagos staff take a custom order with a deposit', async () => {
@@ -375,7 +422,7 @@ await ok('an unassigned new account reads its own profile only', async () => {
   const r = await as(U.stranger, `select id from profiles`); eq(r.rows.length, 1);
 });
 await ok('an unassigned new account reads no products, stock or stores', async () => {
-  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_files', 'patient_access_log', 'special_requests', 'request_payments'])
+  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_files', 'patient_access_log', 'special_requests', 'request_payments', 'formulations', 'formulation_ingredients', 'formulation_steps', 'formulation_signoffs'])
     eq((await as(U.stranger, `select 1 from ${t}`)).rows.length, 0);
 });
 await refused('an unassigned new account records a sale', () => sell(U.stranger, 'UK', [[P, 1]]), /own store/);

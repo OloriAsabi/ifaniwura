@@ -1261,6 +1261,255 @@ drop policy if exists "owner removes request payments" on public.request_payment
 create policy "owner removes request payments" on public.request_payments
   for delete to authenticated using (public.is_owner());
 
+-- ── Formulas (regulatory documentation) ───────────────────────────────────
+-- The documented formula of a product, as NAFDAC asks for it: every
+-- ingredient as a percentage of the whole (w/w), the method of preparation,
+-- and who prepared, checked, witnessed and approved it. Each change is a new
+-- version (code + version); once anyone has signed a version its contents are
+-- locked, and once it is approved nothing about it can change. Owner only:
+-- formulas are the company's trade secrets.
+create table if not exists public.formulations (
+  id            uuid primary key default gen_random_uuid(),
+  code          text not null check (length(trim(code)) > 0),
+  version       int not null default 1 check (version > 0),
+  title         text not null check (length(trim(title)) > 0),
+  product_id    uuid references public.products (id) on delete set null,
+  category      text not null default 'cosmetic' check (category in ('cosmetic', 'herbal')),
+  dosage_form   text not null default '',
+  purpose       text not null default '',
+  description   text not null default '',
+  batch_size    numeric(14, 3) check (batch_size > 0),
+  batch_unit    text not null default 'kg',
+  storage       text not null default '',
+  shelf_life    text not null default '',
+  notes         text not null default '',
+  based_on      uuid references public.formulations (id) on delete set null,
+  status        text not null default 'draft' check (status in ('draft', 'signed', 'approved')),
+  created_by    uuid references public.profiles (id) default auth.uid(),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  unique (code, version)
+);
+
+create table if not exists public.formulation_ingredients (
+  id              uuid primary key default gen_random_uuid(),
+  formulation_id  uuid not null references public.formulations (id) on delete cascade,
+  position        int not null default 0,
+  name            text not null check (length(trim(name)) > 0),
+  scientific_name text not null default '',
+  part_used       text not null default '',
+  role            text not null default '',
+  percent         numeric(9, 4) not null check (percent > 0 and percent <= 100),
+  material_id     uuid references public.products (id) on delete set null,
+  supplier        text not null default '',
+  grade           text not null default ''
+);
+create index if not exists formulation_ingredients_idx on public.formulation_ingredients (formulation_id, position);
+
+create table if not exists public.formulation_steps (
+  id             uuid primary key default gen_random_uuid(),
+  formulation_id uuid not null references public.formulations (id) on delete cascade,
+  position       int not null default 0,
+  instruction    text not null check (length(trim(instruction)) > 0),
+  equipment      text not null default '',
+  temperature    text not null default '',
+  duration       text not null default '',
+  check_point    text not null default ''
+);
+create index if not exists formulation_steps_idx on public.formulation_steps (formulation_id, position);
+
+-- People may sign who have no login (a witness, an outside consultant), so the
+-- name and designation are written out; recorded_by is who entered it.
+create table if not exists public.formulation_signoffs (
+  id             uuid primary key default gen_random_uuid(),
+  formulation_id uuid not null references public.formulations (id) on delete cascade,
+  role           text not null check (role in ('prepared', 'checked', 'witnessed', 'approved')),
+  name           text not null check (length(trim(name)) > 0),
+  designation    text not null default '',
+  signed_on      date not null default current_date,
+  recorded_by    uuid references public.profiles (id) default auth.uid(),
+  created_at     timestamptz not null default now(),
+  unique (formulation_id, role)
+);
+
+drop trigger if exists formulations_touch on public.formulations;
+create trigger formulations_touch before update on public.formulations
+  for each row execute function public.touch_updated_at();
+
+-- Write a draft (new or existing) with its ingredients and steps, all at once.
+-- p_head: the formulation's fields; p_ingredients / p_steps: arrays in order.
+create or replace function public.save_formulation(p_id uuid, p_head jsonb, p_ingredients jsonb, p_steps jsonb)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  f_id uuid := p_id;
+  cur  public.formulations;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can change a formula' using errcode = '42501';
+  end if;
+  if f_id is null then
+    insert into public.formulations (code, title, product_id, category, dosage_form, purpose, description,
+                                     batch_size, batch_unit, storage, shelf_life, notes)
+    values (upper(trim(p_head ->> 'code')), trim(p_head ->> 'title'), nullif(p_head ->> 'product_id', '')::uuid,
+            coalesce(nullif(p_head ->> 'category', ''), 'cosmetic'), coalesce(p_head ->> 'dosage_form', ''),
+            coalesce(p_head ->> 'purpose', ''), coalesce(p_head ->> 'description', ''),
+            nullif(p_head ->> 'batch_size', '')::numeric, coalesce(nullif(p_head ->> 'batch_unit', ''), 'kg'),
+            coalesce(p_head ->> 'storage', ''), coalesce(p_head ->> 'shelf_life', ''), coalesce(p_head ->> 'notes', ''))
+    returning id into f_id;
+  else
+    select * into cur from public.formulations where id = f_id for update;
+    if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+    if cur.status <> 'draft' then
+      raise exception 'Version % has been signed, so it cannot be changed. Make a new version to change it.', cur.version using errcode = '22023';
+    end if;
+    update public.formulations set
+      title = trim(p_head ->> 'title'), product_id = nullif(p_head ->> 'product_id', '')::uuid,
+      category = coalesce(nullif(p_head ->> 'category', ''), 'cosmetic'), dosage_form = coalesce(p_head ->> 'dosage_form', ''),
+      purpose = coalesce(p_head ->> 'purpose', ''), description = coalesce(p_head ->> 'description', ''),
+      batch_size = nullif(p_head ->> 'batch_size', '')::numeric, batch_unit = coalesce(nullif(p_head ->> 'batch_unit', ''), 'kg'),
+      storage = coalesce(p_head ->> 'storage', ''), shelf_life = coalesce(p_head ->> 'shelf_life', ''), notes = coalesce(p_head ->> 'notes', '')
+    where id = f_id;
+    delete from public.formulation_ingredients where formulation_id = f_id;
+    delete from public.formulation_steps where formulation_id = f_id;
+  end if;
+
+  insert into public.formulation_ingredients (formulation_id, position, name, scientific_name, part_used, role, percent, material_id, supplier, grade)
+  select f_id, ord, trim(i ->> 'name'), coalesce(i ->> 'scientific_name', ''), coalesce(i ->> 'part_used', ''),
+         coalesce(i ->> 'role', ''), (i ->> 'percent')::numeric, nullif(i ->> 'material_id', '')::uuid,
+         coalesce(i ->> 'supplier', ''), coalesce(i ->> 'grade', '')
+    from jsonb_array_elements(coalesce(p_ingredients, '[]'::jsonb)) with ordinality as x(i, ord);
+  insert into public.formulation_steps (formulation_id, position, instruction, equipment, temperature, duration, check_point)
+  select f_id, ord, trim(st ->> 'instruction'), coalesce(st ->> 'equipment', ''), coalesce(st ->> 'temperature', ''),
+         coalesce(st ->> 'duration', ''), coalesce(st ->> 'check_point', '')
+    from jsonb_array_elements(coalesce(p_steps, '[]'::jsonb)) with ordinality as x(st, ord);
+  return f_id;
+end $$;
+
+-- Sign a version in one role. The formula must be complete: ingredients that
+-- add up to exactly 100% and at least one step. The first signature locks the
+-- contents; the approval makes the version final.
+create or replace function public.sign_formulation(p_id uuid, p_role text, p_name text, p_designation text default '', p_date date default current_date)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  cur   public.formulations;
+  total numeric;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can record a signature' using errcode = '42501';
+  end if;
+  select * into cur from public.formulations where id = p_id for update;
+  if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+  if cur.status = 'approved' then raise exception 'This version is already approved' using errcode = '22023'; end if;
+  if coalesce(trim(p_name), '') = '' then raise exception 'Enter the name of the person signing' using errcode = '22023'; end if;
+  select coalesce(sum(percent), 0) into total from public.formulation_ingredients where formulation_id = p_id;
+  if abs(total - 100) > 0.001 then
+    raise exception 'The ingredients add up to % percent, not 100. Correct the formula before signing.', trim_scale(total) using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.formulation_steps where formulation_id = p_id) then
+    raise exception 'Add the method of preparation before signing' using errcode = '22023';
+  end if;
+  if p_role = 'approved' and not exists (select 1 from public.formulation_signoffs where formulation_id = p_id and role = 'prepared') then
+    raise exception 'It must be signed as prepared before it is approved' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.formulation_signoffs where formulation_id = p_id and role = p_role) then
+    raise exception 'This version already has that signature' using errcode = '22023';
+  end if;
+  insert into public.formulation_signoffs (formulation_id, role, name, designation, signed_on)
+  values (p_id, p_role, trim(p_name), trim(coalesce(p_designation, '')), coalesce(p_date, current_date));
+  update public.formulations set status = case when p_role = 'approved' then 'approved' else 'signed' end where id = p_id;
+end $$;
+
+-- Remove a signature entered by mistake, until the version is approved.
+create or replace function public.unsign_formulation(p_id uuid, p_role text)
+returns void language plpgsql security definer set search_path = public as $$
+declare cur public.formulations;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can remove a signature' using errcode = '42501';
+  end if;
+  select * into cur from public.formulations where id = p_id for update;
+  if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+  if cur.status = 'approved' then
+    raise exception 'An approved version cannot be changed. Make a new version instead.' using errcode = '22023';
+  end if;
+  delete from public.formulation_signoffs where formulation_id = p_id and role = p_role;
+  update public.formulations
+     set status = case when exists (select 1 from public.formulation_signoffs where formulation_id = p_id) then 'signed' else 'draft' end
+   where id = p_id;
+end $$;
+
+-- Copy a version into the next draft version, to change it.
+create or replace function public.new_formulation_version(p_id uuid)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  cur   public.formulations;
+  n_id  uuid;
+  n_ver int;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can change a formula' using errcode = '42501';
+  end if;
+  select * into cur from public.formulations where id = p_id;
+  if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+  if exists (select 1 from public.formulations where code = cur.code and status = 'draft') then
+    raise exception 'There is already a draft version of %. Finish or delete it first.', cur.code using errcode = '22023';
+  end if;
+  select max(version) + 1 into n_ver from public.formulations where code = cur.code;
+  insert into public.formulations (code, version, title, product_id, category, dosage_form, purpose, description,
+                                   batch_size, batch_unit, storage, shelf_life, notes, based_on)
+  values (cur.code, n_ver, cur.title, cur.product_id, cur.category, cur.dosage_form, cur.purpose, cur.description,
+          cur.batch_size, cur.batch_unit, cur.storage, cur.shelf_life, cur.notes, cur.id)
+  returning id into n_id;
+  insert into public.formulation_ingredients (formulation_id, position, name, scientific_name, part_used, role, percent, material_id, supplier, grade)
+  select n_id, position, name, scientific_name, part_used, role, percent, material_id, supplier, grade
+    from public.formulation_ingredients where formulation_id = p_id;
+  insert into public.formulation_steps (formulation_id, position, instruction, equipment, temperature, duration, check_point)
+  select n_id, position, instruction, equipment, temperature, duration, check_point
+    from public.formulation_steps where formulation_id = p_id;
+  return n_id;
+end $$;
+
+-- Only an unsigned draft can be deleted; signed versions are the record.
+create or replace function public.delete_formulation(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare cur public.formulations;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can delete a formula' using errcode = '42501';
+  end if;
+  select * into cur from public.formulations where id = p_id for update;
+  if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+  if cur.status <> 'draft' then
+    raise exception 'Signed versions are kept as the record and cannot be deleted' using errcode = '22023';
+  end if;
+  delete from public.formulations where id = p_id;
+end $$;
+
+revoke all on function public.save_formulation(uuid, jsonb, jsonb, jsonb) from public, anon;
+revoke all on function public.sign_formulation(uuid, text, text, text, date) from public, anon;
+revoke all on function public.unsign_formulation(uuid, text) from public, anon;
+revoke all on function public.new_formulation_version(uuid) from public, anon;
+revoke all on function public.delete_formulation(uuid) from public, anon;
+
+-- Reading is for the owner; every change goes through the functions above.
+alter table public.formulations            enable row level security;
+alter table public.formulation_ingredients enable row level security;
+alter table public.formulation_steps       enable row level security;
+alter table public.formulation_signoffs    enable row level security;
+
+drop policy if exists "owner reads formulas" on public.formulations;
+create policy "owner reads formulas" on public.formulations
+  for select to authenticated using (public.is_owner());
+drop policy if exists "owner reads formula ingredients" on public.formulation_ingredients;
+create policy "owner reads formula ingredients" on public.formulation_ingredients
+  for select to authenticated using (public.is_owner());
+drop policy if exists "owner reads formula steps" on public.formulation_steps;
+create policy "owner reads formula steps" on public.formulation_steps
+  for select to authenticated using (public.is_owner());
+drop policy if exists "owner reads formula signatures" on public.formulation_signoffs;
+create policy "owner reads formula signatures" on public.formulation_signoffs
+  for select to authenticated using (public.is_owner());
+
 -- ── Product photos and patient files ───────────────────────────────────────
 -- A public Storage bucket: anyone with a photo's link can see it (they show in
 -- the app and on nothing private), but only an owner can add, replace or remove

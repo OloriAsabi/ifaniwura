@@ -366,3 +366,66 @@ export interface PatientFile {
   size_bytes: number | null;
   created_at: string;
 }
+
+// ── Formulas (regulatory documentation) ──
+export type FormulaCategory = 'cosmetic' | 'herbal';
+export type FormulaStatus = 'draft' | 'signed' | 'approved';
+export type SignRole = 'prepared' | 'checked' | 'witnessed' | 'approved';
+
+export interface FormulaHead {
+  code: string;
+  title: string;
+  product_id: string | null;
+  category: FormulaCategory;
+  dosage_form: string;
+  purpose: string;
+  description: string;
+  batch_size: number | null;
+  batch_unit: string;
+  storage: string;
+  shelf_life: string;
+  notes: string;
+}
+
+export interface Formulation extends FormulaHead {
+  id: string;
+  version: number;
+  status: FormulaStatus;
+  based_on: string | null;
+  created_at: string;
+  updated_at: string;
+  products?: { name: string; sku: string } | null;
+}
+
+export interface FormulaIngredient {
+  name: string;
+  scientific_name: string;
+  part_used: string;
+  role: string;
+  /** Percent of the whole, w/w. */
+  percent: number;
+  material_id: string | null;
+  supplier: string;
+  grade: string;
+}
+
+export interface FormulaStep {
+  instruction: string;
+  equipment: string;
+  temperature: string;
+  duration: string;
+  check_point: string;
+}
+
+export interface FormulaSignoff {
+  role: SignRole;
+  name: string;
+  designation: string;
+  signed_on: string;
+}
+
+export interface FullFormulation extends Formulation {
+  formulation_ingredients: (FormulaIngredient & { position: number })[];
+  formulation_steps: (FormulaStep & { position: number })[];
+  formulation_signoffs: FormulaSignoff[];
+}

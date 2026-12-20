@@ -3,6 +3,7 @@ import type {
   AppData, Currency, Expense, FullReceipt, Location, Movement, PaymentMethod, Receipt, SaleLine, NewExpense, NewMovement, Product,
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
   FeedbackFields, Patient, PatientFile, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
+  FormulaHead, FormulaIngredient, FormulaStep, Formulation, FullFormulation, SignRole,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -308,3 +309,29 @@ export async function deleteProduct(id: string): Promise<void> {
 
 export const undoProduction = async (id: string, reason: string) =>
   unwrap<null>(await supabase.rpc('undo_production', { p_run: id, p_reason: reason }));
+
+// ── Formulas ──
+export const loadFormulations = async () => unwrap<(Formulation & { formulation_ingredients: { percent: number }[] })[]>(await supabase
+  .from('formulations').select('*, products(name, sku), formulation_ingredients(percent)')
+  .order('code').order('version', { ascending: false }));
+
+export async function loadFormulation(id: string): Promise<FullFormulation> {
+  const f = unwrap<FullFormulation | null>(await supabase.from('formulations')
+    .select('*, products(name, sku), formulation_ingredients(*), formulation_steps(*), formulation_signoffs(*)')
+    .eq('id', id).maybeSingle());
+  if (!f) throw new Error('Formula not found');
+  f.formulation_ingredients.sort((a, b) => a.position - b.position);
+  f.formulation_steps.sort((a, b) => a.position - b.position);
+  return f;
+}
+
+export const saveFormulation = async (id: string | null, head: FormulaHead, ingredients: FormulaIngredient[], steps: FormulaStep[]) =>
+  unwrap<string>(await supabase.rpc('save_formulation', { p_id: id, p_head: head, p_ingredients: ingredients, p_steps: steps }));
+export const signFormulation = async (id: string, role: SignRole, name: string, designation: string, date: string) =>
+  unwrap<null>(await supabase.rpc('sign_formulation', { p_id: id, p_role: role, p_name: name, p_designation: designation, p_date: date }));
+export const unsignFormulation = async (id: string, role: SignRole) =>
+  unwrap<null>(await supabase.rpc('unsign_formulation', { p_id: id, p_role: role }));
+export const newFormulationVersion = async (id: string) =>
+  unwrap<string>(await supabase.rpc('new_formulation_version', { p_id: id }));
+export const deleteFormulation = async (id: string) =>
+  unwrap<null>(await supabase.rpc('delete_formulation', { p_id: id }));

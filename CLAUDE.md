@@ -17,6 +17,10 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   `can_see_patients()` (owner, or staff with `profiles.can_see_patients`).
   Every open/change goes to the append-only `patient_access_log`. Google Form
   CSV import lives in `src/patientImport.ts`. Never commit patient data.
+- Formulas (NAFDAC documentation, owner only): `formulations` + ingredients
+  (% w/w, must total 100% to sign) + steps + sign-offs. Written only via
+  `save_formulation` etc.; a signed version is locked, changes make a new
+  version. Page: `src/pages/Formulas.tsx` (list, editor, view, print sheet).
 
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).
