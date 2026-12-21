@@ -4,6 +4,7 @@ import { loadReceipt } from '../data';
 import { dateTime, friendlyError, money, num, paymentLabel, receiptNo, whatsappLink } from '../format';
 import type { FullReceipt } from '../types';
 import logo from '../logo.png';
+import { receiptImage } from '../receiptImage';
 
 const COMPANY = 'Ifaniwura Limited';
 
@@ -48,6 +49,43 @@ export default function Receipt() {
     return () => { document.title = before; };
   }, [no]);
 
+  // The picture is made as soon as the receipt loads, so tapping Share opens
+  // the phone's share menu at once (phones refuse it after a long wait).
+  const [file, setFile] = useState<File | null>(null);
+  const [shareMsg, setShareMsg] = useState('');
+  useEffect(() => {
+    setFile(null);
+    if (!r) return;
+    let live = true;
+    receiptImage(r, no, COMPANY, logo)
+      .then((b) => { if (live) setFile(new File([b], `${COMPANY} receipt ${no}.png`, { type: 'image/png' })); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [r, no]);
+
+  const shareImage = async () => {
+    if (!file) return;
+    setShareMsg('');
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: `Receipt ${no}` });
+      } catch (e) {
+        if ((e as Error).name !== 'AbortError') setShareMsg('Could not open sharing. Try again, or use Save picture.');
+      }
+      return;
+    }
+    saveImage();
+    setShareMsg('This device can’t share pictures from the browser, so the picture was saved. Attach it in WhatsApp.');
+  };
+  const saveImage = () => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+  const canShareFiles = typeof navigator !== 'undefined' && !!navigator.canShare && !!file && navigator.canShare({ files: [file] });
+
   if (err) return <p className="error pad">{err} <Link to="/sell">Back to Sell</Link></p>;
   if (!r) return <p className="muted pad">Loading receipt…</p>;
 
@@ -59,12 +97,20 @@ export default function Receipt() {
       <div className="no-print">
         <p><Link to="/sell">← Sell</Link></p>
         <div className="actions">
-          <button onClick={() => print()}>Print or save as PDF</button>
+          <button onClick={shareImage} disabled={!file}>{file ? (canShareFiles ? 'Share receipt picture' : 'Save receipt picture') : 'Preparing picture…'}</button>
+          {canShareFiles && <button className="ghost" onClick={saveImage}>Save picture</button>}
+          <button className="ghost" onClick={() => print()}>Print or save as PDF</button>
           <a className="button ghost" href={whatsappLink(r.customer_phone, asText(r, no), r.currency)} target="_blank" rel="noreferrer">
-            {r.customer_phone ? `Send to ${r.customer_name || r.customer_phone} on WhatsApp` : 'Send on WhatsApp'}
+            {r.customer_phone ? `Text to ${r.customer_name || r.customer_phone} on WhatsApp` : 'Send as text on WhatsApp'}
           </a>
           <Link className="button ghost" to="/sell">New sale</Link>
         </div>
+        <p className="muted small">
+          {canShareFiles
+            ? `Share receipt picture opens your phone’s share menu: choose WhatsApp, then ${r.customer_name || 'the customer'}.`
+            : 'On a computer the picture is saved to Downloads; attach it in WhatsApp. On a phone, Share opens WhatsApp directly.'}
+        </p>
+        {shareMsg && <p className="error">{shareMsg}</p>}
       </div>
 
       <article className="receipt" aria-label={`Receipt ${no}`}>
