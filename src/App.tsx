@@ -63,6 +63,7 @@ export default function App() {
     return () => d.subscription.unsubscribe();
   }, []);
 
+  const [profileTry, setProfileTry] = useState(0);
   useEffect(() => {
     if (!session) { setProfile(null); setProfileError(''); return; }
     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
@@ -72,7 +73,7 @@ export default function App() {
         setProfileError('');
         setProfile((p as Profile | null) ?? { id: session.user.id, role: 'none', full_name: '', location_id: null });
       });
-  }, [session]);
+  }, [session, profileTry]);
 
   const refresh = useCallback(async () => {
     try { setData(await loadAll()); setLoadError(''); }
@@ -128,14 +129,24 @@ export default function App() {
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session) return <Login />;
   if (mustSetPassword) return <SetPassword onDone={() => { setMustSetPassword(false); navigate('/stock'); }} />;
-  if (profileError) return (
-    <div className="center card narrow">
-      <h1>Can't load your account</h1>
-      <p>The database refused the request: <code>{profileError}</code></p>
-      <p className="muted">If it says "permission denied", run the latest <code>supabase/schema.sql</code> in the Supabase SQL Editor, then reload.</p>
-      <button onClick={() => supabase.auth.signOut()}>Sign out</button>
-    </div>
-  );
+  if (profileError) {
+    const offline = /Failed to fetch|NetworkError|Load failed/i.test(profileError);
+    return (
+      <div className="center card narrow">
+        <h1>{offline ? 'No connection' : 'Can\'t load your account'}</h1>
+        {offline
+          ? <p>The app couldn't reach the database. Check your internet (mobile data or Wi-Fi), then try again.</p>
+          : <>
+              <p>The database refused the request: <code>{profileError}</code></p>
+              <p className="muted">If it says "permission denied", run the latest <code>supabase/schema.sql</code> in the Supabase SQL Editor, then reload.</p>
+            </>}
+        <div className="actions" style={{ justifyContent: 'center' }}>
+          <button onClick={() => { setProfileError(''); setProfileTry((n) => n + 1); }}>Try again</button>
+          <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
   if (!profile) return <div className="center muted">Loading your account…</div>;
   if (profile.role === 'none') return <NoAccess email={session.user.email ?? ''} />;
   if (!isOwner && !profile.location_id) return <NoAccess email={session.user.email ?? ''} noStore />;
