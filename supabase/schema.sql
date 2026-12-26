@@ -1338,6 +1338,9 @@ create trigger formulations_touch before update on public.formulations
 
 -- Write a draft (new or existing) with its ingredients and steps, all at once.
 -- p_head: the formulation's fields; p_ingredients / p_steps: arrays in order.
+-- The final pack: container, closure, label, carton.
+alter table public.formulations add column if not exists packaging text not null default '';
+
 create or replace function public.save_formulation(p_id uuid, p_head jsonb, p_ingredients jsonb, p_steps jsonb)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare
@@ -1349,12 +1352,13 @@ begin
   end if;
   if f_id is null then
     insert into public.formulations (code, title, product_id, category, dosage_form, purpose, description,
-                                     batch_size, batch_unit, storage, shelf_life, notes)
+                                     batch_size, batch_unit, storage, shelf_life, notes, packaging)
     values (upper(trim(p_head ->> 'code')), trim(p_head ->> 'title'), nullif(p_head ->> 'product_id', '')::uuid,
             coalesce(nullif(p_head ->> 'category', ''), 'cosmetic'), coalesce(p_head ->> 'dosage_form', ''),
             coalesce(p_head ->> 'purpose', ''), coalesce(p_head ->> 'description', ''),
             nullif(p_head ->> 'batch_size', '')::numeric, coalesce(nullif(p_head ->> 'batch_unit', ''), 'kg'),
-            coalesce(p_head ->> 'storage', ''), coalesce(p_head ->> 'shelf_life', ''), coalesce(p_head ->> 'notes', ''))
+            coalesce(p_head ->> 'storage', ''), coalesce(p_head ->> 'shelf_life', ''), coalesce(p_head ->> 'notes', ''),
+            coalesce(p_head ->> 'packaging', ''))
     returning id into f_id;
   else
     select * into cur from public.formulations where id = f_id for update;
@@ -1367,7 +1371,8 @@ begin
       category = coalesce(nullif(p_head ->> 'category', ''), 'cosmetic'), dosage_form = coalesce(p_head ->> 'dosage_form', ''),
       purpose = coalesce(p_head ->> 'purpose', ''), description = coalesce(p_head ->> 'description', ''),
       batch_size = nullif(p_head ->> 'batch_size', '')::numeric, batch_unit = coalesce(nullif(p_head ->> 'batch_unit', ''), 'kg'),
-      storage = coalesce(p_head ->> 'storage', ''), shelf_life = coalesce(p_head ->> 'shelf_life', ''), notes = coalesce(p_head ->> 'notes', '')
+      storage = coalesce(p_head ->> 'storage', ''), shelf_life = coalesce(p_head ->> 'shelf_life', ''), notes = coalesce(p_head ->> 'notes', ''),
+      packaging = coalesce(p_head ->> 'packaging', '')
     where id = f_id;
     delete from public.formulation_ingredients where formulation_id = f_id;
     delete from public.formulation_steps where formulation_id = f_id;
@@ -1456,9 +1461,9 @@ begin
   end if;
   select max(version) + 1 into n_ver from public.formulations where code = cur.code;
   insert into public.formulations (code, version, title, product_id, category, dosage_form, purpose, description,
-                                   batch_size, batch_unit, storage, shelf_life, notes, based_on)
+                                   batch_size, batch_unit, storage, shelf_life, notes, packaging, based_on)
   values (cur.code, n_ver, cur.title, cur.product_id, cur.category, cur.dosage_form, cur.purpose, cur.description,
-          cur.batch_size, cur.batch_unit, cur.storage, cur.shelf_life, cur.notes, cur.id)
+          cur.batch_size, cur.batch_unit, cur.storage, cur.shelf_life, cur.notes, cur.packaging, cur.id)
   returning id into n_id;
   insert into public.formulation_ingredients (formulation_id, position, name, scientific_name, part_used, role, percent, material_id, supplier, grade)
   select n_id, position, name, scientific_name, part_used, role, percent, material_id, supplier, grade

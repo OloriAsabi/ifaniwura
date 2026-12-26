@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from '
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { deleteFormulation, loadFormulation, loadFormulations, newFormulationVersion, saveFormulation, signFormulation, unsignFormulation } from '../data';
 import { dateTime, friendlyError } from '../format';
+import { guideFor, isInjection } from '../dosageForms';
 import type { FormulaCategory, FormulaHead, FormulaIngredient, FormulaStatus, FormulaStep, Formulation, FullFormulation, PageProps, SignRole } from '../types';
 import logo from '../logo.png';
 
@@ -14,8 +15,8 @@ const SIGN_ROLES: [SignRole, string, string][] = [
   ['witnessed', 'Witnessed by', 'Witness'],
   ['approved', 'Approved by', 'Managing Director'],
 ];
-const ROLES = ['Active', 'Herbal extract', 'Base oil', 'Carrier oil', 'Essential oil', 'Butter', 'Wax', 'Emulsifier', 'Humectant', 'Thickener', 'Preservative', 'Antioxidant', 'Fragrance', 'Colour', 'Solvent', 'pH adjuster', 'Other'];
-const FORMS = ['Oil', 'Cream', 'Balm', 'Butter', 'Soap', 'Lotion', 'Mixture', 'Liquid', 'Tincture', 'Capsule', 'Tablet', 'Powder', 'Tea'];
+const ROLES = ['Active', 'Herbal extract', 'Vehicle', 'Base oil', 'Carrier oil', 'Essential oil', 'Butter', 'Wax', 'Emulsifier', 'Humectant', 'Thickener', 'Preservative', 'Stabiliser', 'Antioxidant', 'pH adjuster', 'Sweetener', 'Flavour', 'Colour', 'Fragrance', 'Solvent', 'Diluent / filler', 'Binder', 'Disintegrant', 'Lubricant', 'Glidant', 'Capsule shell', 'Other'];
+const FORMS = ['Decoction', 'Mixture', 'Syrup', 'Tincture', 'Powder (sachets)', 'Tea bags', 'Capsule', 'Tablet', 'Oil', 'Cream', 'Lotion', 'Balm', 'Butter', 'Soap'];
 
 const today = () => new Date().toLocaleDateString('en-CA');
 const day = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -110,8 +111,8 @@ type HeadForm = Omit<FormulaHead, 'batch_size'> & { batch_size: string };
 function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulation }) {
   const navigate = useNavigate();
   const [head, setHead] = useState<HeadForm>(() => initial
-    ? { code: initial.code, title: initial.title, product_id: initial.product_id, category: initial.category, dosage_form: initial.dosage_form, purpose: initial.purpose, description: initial.description, batch_size: initial.batch_size == null ? '' : String(initial.batch_size), batch_unit: initial.batch_unit, storage: initial.storage, shelf_life: initial.shelf_life, notes: initial.notes }
-    : { code: '', title: '', product_id: null, category: 'cosmetic', dosage_form: '', purpose: '', description: '', batch_size: '', batch_unit: 'kg', storage: '', shelf_life: '', notes: '' });
+    ? { code: initial.code, title: initial.title, product_id: initial.product_id, category: initial.category, dosage_form: initial.dosage_form, purpose: initial.purpose, description: initial.description, batch_size: initial.batch_size == null ? '' : String(initial.batch_size), batch_unit: initial.batch_unit, storage: initial.storage, shelf_life: initial.shelf_life, notes: initial.notes, packaging: initial.packaging ?? '' }
+    : { code: '', title: '', product_id: null, category: 'cosmetic', dosage_form: '', purpose: '', description: '', batch_size: '', batch_unit: 'kg', storage: '', shelf_life: '', notes: '', packaging: '' });
   const [ings, setIngs] = useState<IngRow[]>(() => initial?.formulation_ingredients.length
     ? initial.formulation_ingredients.map((i) => ({ name: i.name, scientific_name: i.scientific_name, part_used: i.part_used, role: i.role, percent: String(Number(i.percent)), material_id: i.material_id, supplier: i.supplier, grade: i.grade }))
     : [{ ...BLANK_ING }, { ...BLANK_ING }]);
@@ -199,6 +200,10 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
       <p className="privacy">{herbal
         ? 'Herbal medicine: products that claim to treat or relieve a condition. NAFDAC asks for the scientific name and part used of each plant, a toxicity report and the HMTIST.'
         : 'Cosmetic: products that clean, beautify or care for skin and hair without claiming to treat a condition. If the label claims it treats something (e.g. hair loss), choose Herbal medicine.'}</p>
+      <DosageGuidePanel form={head.dosage_form} steps={steps} onUse={(g, what) => {
+        if (what === 'pack') setHead((h) => ({ ...h, packaging: h.packaging || g.packaging, storage: h.storage || g.storage, shelf_life: h.shelf_life || g.shelfLife }));
+        if (what === 'steps') setSteps((cur) => [...cur.filter((x) => x.instruction.trim()), ...g.steps.map((t) => ({ ...BLANK_STEP, instruction: t }))]);
+      }} />
 
       <h2>Ingredients</h2>
       <p className="muted small">Each ingredient as a percentage of the finished product by weight (% w/w). They must add up to exactly 100% before the formula can be signed.</p>
@@ -254,11 +259,12 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
       ))}
       <div className="actions"><button type="button" className="ghost" onClick={() => setSteps([...steps, { ...BLANK_STEP }])}>+ Add step</button></div>
 
-      <h2>Storage and other details</h2>
+      <h2>Storage, packaging and other details</h2>
       <div className="grid2">
         <label>Storage conditions<input value={head.storage} onChange={set('storage')} placeholder="Store below 30°C, away from sunlight" /></label>
         <label>Shelf life<input value={head.shelf_life} onChange={set('shelf_life')} placeholder="24 months" /></label>
-        <label className="span2">Notes<textarea value={head.notes} onChange={set('notes')} placeholder="Precautions, packaging, anything else" /></label>
+        <label className="span2">Packaging (final pack)<textarea value={head.packaging} onChange={set('packaging')} placeholder="e.g. 100 ml amber PET bottle, flip-top cap, shrink band; label with batch no., manufacture and expiry dates" /></label>
+        <label className="span2">Notes<textarea value={head.notes} onChange={set('notes')} placeholder="Precautions, warnings, anything else" /></label>
       </div>
 
       {err && <p className="error">{err}</p>}
@@ -366,7 +372,8 @@ function FormulaView({ id, notify }: PageProps & { id: string }) {
             ))}
           </ol>
         )}
-        {(f.storage || f.shelf_life || f.notes) && <div className="facts">
+        {(f.storage || f.shelf_life || f.notes || f.packaging) && <div className="facts">
+          {f.packaging && <p className="clinical"><b>Packaging:</b> {f.packaging}</p>}
           {f.storage && <p><b>Storage:</b> {f.storage}</p>}
           {f.shelf_life && <p><b>Shelf life:</b> {f.shelf_life}</p>}
           {f.notes && <p className="clinical"><b>Notes:</b> {f.notes}</p>}
@@ -491,16 +498,17 @@ function FormulaPrint({ f }: { f: FullFormulation }) {
           </tbody>
         </table>
 
-        {(f.storage || f.shelf_life || f.notes) && <>
-          <h2>3. Storage and shelf life</h2>
+        {(f.storage || f.shelf_life || f.notes || f.packaging) && <>
+          <h2>3. Packaging, storage and shelf life</h2>
           <table className="doc-meta"><tbody>
+            {f.packaging && <tr><th>Packaging</th><td className="clinical">{f.packaging}</td></tr>}
             {f.storage && <tr><th>Storage</th><td>{f.storage}</td></tr>}
             {f.shelf_life && <tr><th>Shelf life</th><td>{f.shelf_life}</td></tr>}
             {f.notes && <tr><th>Notes</th><td className="clinical">{f.notes}</td></tr>}
           </tbody></table>
         </>}
 
-        <h2>{f.storage || f.shelf_life || f.notes ? '4' : '3'}. Approval</h2>
+        <h2>{f.storage || f.shelf_life || f.notes || f.packaging ? '4' : '3'}. Approval</h2>
         <table className="doc-table doc-sign">
           <thead><tr><th>Role</th><th>Name</th><th>Designation</th><th>Signature</th><th>Date</th></tr></thead>
           <tbody>
@@ -516,3 +524,30 @@ function FormulaPrint({ f }: { f: FullFormulation }) {
   );
 }
 
+
+// ── Guide from the HMB 204 handout: what this dosage form needs and how it is packed ──
+function DosageGuidePanel({ form, steps, onUse }: { form: string; steps: FormulaStep[]; onUse: (g: NonNullable<ReturnType<typeof guideFor>>, what: 'pack' | 'steps') => void }) {
+  if (isInjection(form)) return (
+    <p className="privacy error">Injections and drips (“infusions” in the handout) must be sterile and pyrogen-free and are made only in licensed sterile facilities. They are not a herbal product to make here; an herbal “infusion” (a tea) is a decoction or tea-bag product instead.</p>
+  );
+  const g = guideFor(form);
+  if (!g) return form.trim() ? null : <p className="muted small">Choose a dosage form (decoction, powder, capsule, syrup, oil, cream, balm…) to see what it needs and how to pack it.</p>;
+  const hasSteps = steps.some((s) => s.instruction.trim());
+  return (
+    <details className="card guide" open>
+      <summary>Guide: {g.name}</summary>
+      <p className="muted small">From the HMB 204 handout. Suggestions only: your formulator sets the amounts.</p>
+      <h3>What it is made of</h3>
+      <ul>{g.parts.map(([role, what]) => <li key={role}><b>{role}:</b> {what}</li>)}</ul>
+      <h3>Final pack</h3>
+      <p>{g.packaging}</p>
+      <p className="small"><b>Storage:</b> {g.storage}<br /><b>Shelf life:</b> {g.shelfLife}</p>
+      <h3>Watch out for</h3>
+      <ul>{g.watch.map((w) => <li key={w}>{w}</li>)}</ul>
+      <div className="actions">
+        <button type="button" className="ghost small" onClick={() => onUse(g, 'pack')}>Use this packaging and storage</button>
+        <button type="button" className="ghost small" onClick={() => onUse(g, 'steps')}>{hasSteps ? 'Add the standard method steps' : 'Use the standard method steps'}</button>
+      </div>
+    </details>
+  );
+}

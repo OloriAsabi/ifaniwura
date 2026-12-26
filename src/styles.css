@@ -398,3 +398,11 @@ ol.method li { margin-bottom: 10px; }
 }
 /* Amounts never split across lines (a minus sign alone on one line). */
 @media (min-width: 601px) { td.r, th.r { white-space: nowrap; } }
+/* Dosage-form guide in the formula editor */
+.guide { background: var(--brand-soft); border-color: color-mix(in srgb, var(--leaf) 40%, var(--line)); box-shadow: none; padding: 14px 18px; }
+.guide summary { cursor: pointer; font-weight: 700; color: var(--brand); }
+:root[data-theme="dark"] .guide summary { color: var(--accent); }
+.guide h3 { font-size: 14.5px; margin: 14px 0 6px; }
+.guide ul { margin: 0; padding-left: 18px; }
+.guide li + li { margin-top: 4px; }
+.guide p { margin: 6px 0; }

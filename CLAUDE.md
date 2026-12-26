@@ -21,6 +21,8 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   (% w/w, must total 100% to sign) + steps + sign-offs. Written only via
   `save_formulation` etc.; a signed version is locked, changes make a new
   version. Page: `src/pages/Formulas.tsx` (list, editor, view, print sheet).
+  `src/dosageForms.ts`: per-dosage-form guide (parts, packaging, storage,
+  standard steps) from the HMB 204 handout, shown in the editor.
 
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).

@@ -349,7 +349,7 @@ await refused('staff deletes a product', async () => {
 }, /Only the owner/);
 
 console.log('Formulas');
-const HEAD = { code: 'frm-hair', title: 'Herbal hair oil', category: 'cosmetic', batch_size: '20', batch_unit: 'kg' };
+const HEAD = { code: 'frm-hair', title: 'Herbal hair oil', category: 'cosmetic', batch_size: '20', batch_unit: 'kg', packaging: 'Amber PET bottle, 100 ml, flip cap' };
 const ING = [{ name: 'Coconut oil', role: 'Base oil', percent: 60 }, { name: 'Castor oil', role: 'Carrier oil', percent: 30 }, { name: 'Rosemary oil', role: 'Essential oil', percent: 9 }];
 const STEPS = [{ instruction: 'Warm the base oils to 40°C', temperature: '40°C' }];
 let F1;
@@ -357,6 +357,7 @@ await ok('owner saves a draft formula with ingredients and steps', async () => {
   F1 = (await one(U.owner, `select save_formulation(null, $1::jsonb, $2::jsonb, $3::jsonb) id`, [JSON.stringify(HEAD), JSON.stringify(ING), JSON.stringify(STEPS)])).id;
   const f = await one(U.owner, `select code, version, status from formulations where id = $1`, [F1]);
   eq(f.code, 'FRM-HAIR'); eq(f.version, 1); eq(f.status, 'draft');
+  eq((await one(U.owner, `select packaging from formulations where id = $1`, [F1])).packaging, 'Amber PET bottle, 100 ml, flip cap');
   eq(Number((await one(U.owner, `select sum(percent) s from formulation_ingredients where formulation_id = $1`, [F1])).s), 99);
 });
 await refused('staff reads formulas', async () => { const r = await as(U.lagos, `select * from formulations`); return r.rows.length ? r : { affectedRows: 0 }; });
@@ -386,6 +387,7 @@ await ok('a new version copies the formula as a draft', async () => {
   F2 = (await one(U.owner, `select new_formulation_version($1) id`, [F1])).id;
   const f = await one(U.owner, `select version, status, based_on from formulations where id = $1`, [F2]);
   eq(f.version, 2); eq(f.status, 'draft'); eq(f.based_on, F1);
+  eq((await one(U.owner, `select packaging from formulations where id = $1`, [F2])).packaging, 'Amber PET bottle, 100 ml, flip cap');
   eq(Number((await one(U.owner, `select count(*) n from formulation_ingredients where formulation_id = $1`, [F2])).n), 4);
   eq(Number((await one(U.owner, `select count(*) n from formulation_signoffs where formulation_id = $1`, [F2])).n), 0);
 });

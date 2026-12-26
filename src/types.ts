@@ -385,6 +385,8 @@ export interface FormulaHead {
   storage: string;
   shelf_life: string;
   notes: string;
+  /** The final pack: container, closure, label, carton. */
+  packaging: string;
 }
 
 export interface Formulation extends FormulaHead {
