@@ -32,6 +32,10 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   reads). `src/labelImage.ts` draws the sticker on a canvas at 300 dpi;
   `src/pages/Label.tsx` (`/product/:id/label?batch=`) edits, previews, prints
   an A4 sheet or saves a PNG. Ingredients come from the product's formula.
+- Lab tests & certificates (owner only): `compliance_docs` + results + files
+  (private bucket `compliance-files`, signed links), saved via
+  `save_compliance_doc`. Page: `src/pages/Compliance.tsx`; the tab shows a
+  count of expired / expiring-in-60-days / waiting-for-result items.
 
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).

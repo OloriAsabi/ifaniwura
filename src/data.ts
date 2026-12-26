@@ -5,6 +5,7 @@ import type {
   FeedbackFields, Patient, PatientFile, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
   FormulaHead, FormulaIngredient, FormulaStep, Formulation, FullFormulation, SignRole,
   BatchCheck, BatchRecord, FullBatch, ProductLabel,
+  ComplianceDoc, ComplianceFile, ComplianceHead, ComplianceLine, FullComplianceDoc,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -389,4 +390,58 @@ export async function loadLabelSources(productId: string) {
   // Prefer the newest approved formula, else the newest of any status.
   const formula = formulas.find((f) => f.status === 'approved') ?? formulas[0] ?? null;
   return { formula, batches };
+}
+
+// ── Lab tests and certificates (owner only) ──
+const COMPLIANCE = 'compliance-files';
+export const loadComplianceDocs = async () => unwrap<ComplianceDoc[]>(await supabase
+  .from('compliance_docs').select('*, products(name), formulations(code, version, title), batch_records(batch_no), compliance_files(id)')
+  .order('created_at', { ascending: false }));
+
+export async function loadComplianceDoc(id: string): Promise<FullComplianceDoc> {
+  const d = unwrap<FullComplianceDoc>(await supabase.from('compliance_docs')
+    .select('*, products(name), formulations(code, version, title), batch_records(batch_no), compliance_results(*), compliance_files(*)').eq('id', id).single());
+  return { ...d, compliance_results: [...d.compliance_results].sort((a, b) => a.position - b.position),
+    compliance_files: [...d.compliance_files].sort((a, b) => a.created_at.localeCompare(b.created_at)) };
+}
+
+export const saveComplianceDoc = async (id: string | null, head: ComplianceHead, lines: ComplianceLine[]) =>
+  unwrap<string>(await supabase.rpc('save_compliance_doc', { p_id: id, p_head: head, p_results: lines }));
+
+export async function deleteComplianceDoc(d: FullComplianceDoc): Promise<void> {
+  if (d.compliance_files.length) unwrap(await supabase.storage.from(COMPLIANCE).remove(d.compliance_files.map((f) => f.path)));
+  unwrap(await supabase.from('compliance_docs').delete().eq('id', d.id));
+}
+
+export async function uploadComplianceFile(docId: string, file: File): Promise<void> {
+  if (!ALLOWED.includes(file.type)) throw new Error(`${file.name}: only PDFs and photos (JPEG, PNG, WebP, HEIC) can be attached.`);
+  const body: Blob = file.type.startsWith('image/') && file.type !== 'image/heic' && file.size > 2_000_000 ? await shrink(file, 2400) : file;
+  const type = body === file ? file.type : 'image/jpeg';
+  if (body.size > 15 * 1024 * 1024) throw new Error(`${file.name} is larger than 15 MB.`);
+  const ext = type === 'application/pdf' ? 'pdf' : type.split('/')[1].replace('jpeg', 'jpg');
+  const path = `${docId}/${crypto.randomUUID()}.${ext}`;
+  unwrap(await supabase.storage.from(COMPLIANCE).upload(path, body, { contentType: type }));
+  const { error } = await supabase.from('compliance_files').insert({ doc_id: docId, path, name: file.name, mime_type: type, size_bytes: body.size });
+  if (error) { await supabase.storage.from(COMPLIANCE).remove([path]); throw error; }
+}
+
+export async function complianceFileUrl(f: ComplianceFile): Promise<string> {
+  const { data, error } = await supabase.storage.from(COMPLIANCE).createSignedUrl(f.path, 300);
+  if (error || !data) throw error ?? new Error('Could not open the file');
+  return data.signedUrl;
+}
+
+export async function deleteComplianceFile(f: ComplianceFile): Promise<void> {
+  unwrap(await supabase.storage.from(COMPLIANCE).remove([f.path]));
+  unwrap(await supabase.from('compliance_files').delete().eq('id', f.id));
+}
+
+// Expired, expiring within 60 days, or waiting for a result: for the tab badge.
+export async function complianceAlertCount(): Promise<number> {
+  const soon = new Date(Date.now() + 60 * 864e5).toLocaleDateString('en-CA');
+  const [exp, pending] = await Promise.all([
+    supabase.from('compliance_docs').select('id', { count: 'exact', head: true }).lte('expires_on', soon),
+    supabase.from('compliance_docs').select('id', { count: 'exact', head: true }).eq('result', 'pending').eq('kind', 'test'),
+  ]);
+  return (exp.count ?? 0) + (pending.count ?? 0);
 }

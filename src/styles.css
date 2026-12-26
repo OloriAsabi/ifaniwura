@@ -432,3 +432,12 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
   .label-sheet { display: flex; flex-wrap: wrap; gap: 2mm; }
   .label-sheet img { width: var(--lw); height: var(--lh); page-break-inside: avoid; break-inside: avoid; outline: .2mm dashed #bbb; }
 }
+/* Lab tests & certificates */
+.plain-list { list-style: none; padding: 0; margin: 0; }
+.plain-list li { padding: 8px 0; border-top: 1px solid var(--line); }
+.plain-list li:first-child { border-top: 0; }
+.card.attention { border-color: color-mix(in srgb, var(--alarm) 45%, var(--line)); }
+.status.r-pass { background: var(--brand-soft); color: var(--brand); }
+.status.r-fail { background: var(--alarm-bg); color: var(--alarm); }
+.status.r-pending { background: color-mix(in srgb, #b7791f 16%, transparent); color: #8a5a12; }
+.status.r-na { background: var(--panel-2); color: var(--muted); }

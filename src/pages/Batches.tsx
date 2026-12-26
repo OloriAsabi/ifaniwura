@@ -262,6 +262,7 @@ function BatchView({ b, reload, isOwner, profile, notify, refresh }: PageProps &
       <div className="actions">
         <Link className="button ghost" to={`/batches/${b.id}/print`}>{open ? 'Print (to fill in by hand)' : 'Print batch record'}</Link>
         {b.product_id && b.status !== 'rejected' && <Link className="button ghost" to={`/product/${b.product_id}/label?batch=${b.id}`}>Print labels</Link>}
+        {isOwner && <Link className="button ghost" to={`/compliance/new?kind=test&batch=${b.id}${b.product_id ? `&product=${b.product_id}` : ''}${b.formulation_id ? `&formula=${b.formulation_id}` : ''}`}>Add lab test</Link>}
         {isOwner && open && !b.batch_record_signoffs.length && <button className="ghost danger" disabled={busy} onClick={() => { if (window.confirm(`Delete batch record ${b.batch_no}? It was issued by mistake and has no signatures.`)) act(async () => { await deleteBatch(b.id); navigate('/batches'); }, 'Batch record deleted'); }}>Delete</button>}
       </div>
 

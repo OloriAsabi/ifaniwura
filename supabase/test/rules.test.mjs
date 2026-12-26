@@ -434,7 +434,7 @@ await refused('the same batch number twice', () => as(U.owner, `select issue_bat
 await refused('staff issue a batch record', () => as(U.lagos, `select issue_batch_record($1, 'X-1', $2, 20)`, [F1, loc.Lagos]), /Only the owner/);
 await refused('an expiry date before manufacture', () => as(U.owner, `select issue_batch_record($1, 'X-2', $2, 20, '2026-12-26', '2026-01-01')`, [F1, loc.Lagos]), /after the manufacture date/);
 await ok('UK staff cannot see a Lagos batch record', async () => {
-  for (const tb of ['batch_records', 'batch_record_lines', 'batch_record_steps', 'batch_record_checks', 'batch_record_signoffs', 'product_labels'])
+  for (const tb of ['batch_records', 'batch_record_lines', 'batch_record_steps', 'batch_record_checks', 'batch_record_signoffs', 'product_labels', 'compliance_docs', 'compliance_results', 'compliance_files'])
     eq((await as(U.uk, `select 1 from ${tb}`)).rows.length, 0);
 });
 await refused('UK staff fill in a Lagos batch', () => as(U.uk, `select save_batch_progress($1, '{}', '[]', '[]', null)`, [B1]), /own store/);
@@ -511,6 +511,32 @@ await refused('staff add a label', async () => {
   await as(U.lagos, `insert into product_labels (product_id) values ($1)`, [p2]);
 }, /row-level/);
 await refused('a label colour that is not a colour', () => as(U.owner, `update product_labels set colour = 'red' where product_id = $1`, [P]), /check constraint/);
+
+console.log('Lab tests and certificates');
+let CD;
+await ok('owner records a microbial test with results for a batch', async () => {
+  CD = (await one(U.owner, `select save_compliance_doc(null, $1::jsonb, $2::jsonb) id`, [JSON.stringify({ kind: 'test', doc_type: 'Microbial limit test', product_id: P, batch_id: B1, issuer: 'Sample Lab', sent_on: '2026-12-20', issued_on: '2026-12-27', result: 'pass', cost: '45000' }),
+    JSON.stringify([{ parameter: 'Total aerobic count', specification: 'Lab limit', result: '120 cfu/g', passed: true }, { parameter: 'Salmonella', specification: 'Absent', result: 'Absent', passed: true }, { parameter: ' ', result: 'x' }])])).id;
+  eq(Number((await one(U.owner, `select count(*) n from compliance_results where doc_id = $1`, [CD])).n), 2);
+  eq((await one(U.owner, `select result from compliance_docs where id = $1`, [CD])).result, 'pass');
+});
+await ok('saving again replaces the result lines', async () => {
+  await as(U.owner, `select save_compliance_doc($1, $2::jsonb, $3::jsonb)`, [CD, JSON.stringify({ doc_type: 'Microbial limit test', result: 'fail' }), JSON.stringify([{ parameter: 'E. coli', result: 'Present', passed: false }])]);
+  eq(Number((await one(U.owner, `select count(*) n from compliance_results where doc_id = $1`, [CD])).n), 1);
+  eq((await one(U.owner, `select result, product_id from compliance_docs where id = $1`, [CD])).product_id, null);
+});
+await ok('owner records a certificate with an expiry', async () => {
+  const id = (await one(U.owner, `select save_compliance_doc(null, $1::jsonb, '[]') id`, [JSON.stringify({ kind: 'certificate', doc_type: 'NAFDAC registration certificate', issued_on: '2026-01-01', expires_on: '2031-01-01', result: 'na' })])).id;
+  eq((await one(U.owner, `select expires_on::text e from compliance_docs where id = $1`, [id])).e, '2031-01-01');
+  await as(U.owner, `insert into compliance_files (doc_id, path, name) values ($1, 'x/cert.pdf', 'cert.pdf')`, [id]);
+});
+await refused('an expiry before the issue date', () => as(U.owner, `select save_compliance_doc(null, $1::jsonb, '[]')`, [JSON.stringify({ doc_type: 'CAC certificate', issued_on: '2026-05-01', expires_on: '2026-01-01' })]), /after the date issued/);
+await refused('staff record a lab test', () => as(U.lagos, `select save_compliance_doc(null, $1::jsonb, '[]')`, [JSON.stringify({ doc_type: 'Heavy metals' })]), /Only the owner/);
+await ok('staff see no tests, results or files', async () => {
+  for (const tb of ['compliance_docs', 'compliance_results', 'compliance_files']) eq((await as(U.lagos, `select 1 from ${tb}`)).rows.length, 0);
+});
+await refused('staff write a test directly', () => as(U.lagos, `insert into compliance_docs (kind, doc_type) values ('test', 'x')`), /row-level|permission denied/);
+await refused('staff attach a file', () => as(U.lagos, `insert into compliance_files (doc_id, path) values ($1, 'y')`, [CD]), /row-level/);
 
 console.log('Strangers');
 await ok('an unassigned new account reads its own profile only', async () => {

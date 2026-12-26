@@ -1916,6 +1916,140 @@ drop policy if exists "owner removes labels" on public.product_labels;
 create policy "owner removes labels" on public.product_labels
   for delete to authenticated using (public.is_owner());
 
+-- ── Lab tests and certificates (NAFDAC compliance, owner only) ─────────────
+-- Each lab test (microbial, heavy metals, toxicity, stability…) or certificate
+-- (CAC, trademark, NAFDAC registration, GMP inspection…), optionally tied to a
+-- product, formula or batch, with its result lines, dates and expiry. The
+-- reports themselves are kept in the private Storage bucket "compliance-files".
+create table if not exists public.compliance_docs (
+  id             uuid primary key default gen_random_uuid(),
+  kind           text not null check (kind in ('test', 'certificate')),
+  doc_type       text not null check (length(trim(doc_type)) > 0),
+  title          text not null default '',
+  product_id     uuid references public.products (id) on delete set null,
+  formulation_id uuid references public.formulations (id) on delete set null,
+  batch_id       uuid references public.batch_records (id) on delete set null,
+  issuer         text not null default '',
+  reference_no   text not null default '',
+  sent_on        date,
+  issued_on      date,
+  expires_on     date,
+  result         text not null default 'pending' check (result in ('pending', 'pass', 'fail', 'na')),
+  cost           numeric(14, 2) check (cost >= 0),
+  notes          text not null default '',
+  created_by     uuid references public.profiles (id) default auth.uid(),
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  check (expires_on is null or issued_on is null or expires_on > issued_on)
+);
+create index if not exists compliance_docs_expiry_idx on public.compliance_docs (expires_on);
+create index if not exists compliance_docs_product_idx on public.compliance_docs (product_id);
+
+create table if not exists public.compliance_results (
+  id            uuid primary key default gen_random_uuid(),
+  doc_id        uuid not null references public.compliance_docs (id) on delete cascade,
+  position      int not null default 0,
+  parameter     text not null check (length(trim(parameter)) > 0),
+  specification text not null default '',
+  result        text not null default '',
+  passed        boolean
+);
+create index if not exists compliance_results_idx on public.compliance_results (doc_id, position);
+
+create table if not exists public.compliance_files (
+  id         uuid primary key default gen_random_uuid(),
+  doc_id     uuid not null references public.compliance_docs (id) on delete cascade,
+  path       text not null unique,
+  name       text not null default '',
+  mime_type  text not null default '',
+  size_bytes bigint,
+  created_by uuid references public.profiles (id) default auth.uid(),
+  created_at timestamptz not null default now()
+);
+create index if not exists compliance_files_idx on public.compliance_files (doc_id, created_at);
+
+drop trigger if exists compliance_docs_touch on public.compliance_docs;
+create trigger compliance_docs_touch before update on public.compliance_docs
+  for each row execute function public.touch_updated_at();
+
+-- Save a test or certificate with its result lines in one go.
+create or replace function public.save_compliance_doc(p_id uuid, p_head jsonb, p_results jsonb)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare d_id uuid := p_id;
+begin
+  if not public.is_owner() then raise exception 'Only the owner can record lab tests and certificates' using errcode = '42501'; end if;
+  if trim(coalesce(p_head ->> 'doc_type', '')) = '' then raise exception 'Choose what kind of test or certificate this is' using errcode = '22023'; end if;
+  if nullif(p_head ->> 'expires_on', '') is not null and nullif(p_head ->> 'issued_on', '') is not null
+     and (p_head ->> 'expires_on')::date <= (p_head ->> 'issued_on')::date then
+    raise exception 'The expiry date must be after the date issued' using errcode = '22023';
+  end if;
+  if d_id is null then
+    insert into public.compliance_docs (kind, doc_type) values (coalesce(nullif(p_head ->> 'kind', ''), 'test'), trim(p_head ->> 'doc_type'))
+    returning id into d_id;
+  elsif not exists (select 1 from public.compliance_docs where id = d_id) then
+    raise exception 'Record not found' using errcode = 'P0002';
+  end if;
+  update public.compliance_docs set
+    kind           = coalesce(nullif(p_head ->> 'kind', ''), kind),
+    doc_type       = trim(p_head ->> 'doc_type'),
+    title          = coalesce(p_head ->> 'title', ''),
+    product_id     = nullif(p_head ->> 'product_id', '')::uuid,
+    formulation_id = nullif(p_head ->> 'formulation_id', '')::uuid,
+    batch_id       = nullif(p_head ->> 'batch_id', '')::uuid,
+    issuer         = coalesce(p_head ->> 'issuer', ''),
+    reference_no   = coalesce(p_head ->> 'reference_no', ''),
+    sent_on        = nullif(p_head ->> 'sent_on', '')::date,
+    issued_on      = nullif(p_head ->> 'issued_on', '')::date,
+    expires_on     = nullif(p_head ->> 'expires_on', '')::date,
+    result         = coalesce(nullif(p_head ->> 'result', ''), 'pending'),
+    cost           = nullif(p_head ->> 'cost', '')::numeric,
+    notes          = coalesce(p_head ->> 'notes', '')
+  where id = d_id;
+  delete from public.compliance_results where doc_id = d_id;
+  insert into public.compliance_results (doc_id, position, parameter, specification, result, passed)
+  select d_id, ord, trim(x ->> 'parameter'), coalesce(x ->> 'specification', ''), coalesce(x ->> 'result', ''), nullif(x ->> 'passed', '')::boolean
+    from jsonb_array_elements(coalesce(p_results, '[]'::jsonb)) with ordinality as r(x, ord)
+   where trim(coalesce(x ->> 'parameter', '')) <> '';
+  return d_id;
+end $$;
+
+alter table public.compliance_docs    enable row level security;
+alter table public.compliance_results enable row level security;
+alter table public.compliance_files   enable row level security;
+
+drop policy if exists "owner reads compliance" on public.compliance_docs;
+create policy "owner reads compliance" on public.compliance_docs for select to authenticated using (public.is_owner());
+drop policy if exists "owner deletes compliance" on public.compliance_docs;
+create policy "owner deletes compliance" on public.compliance_docs for delete to authenticated using (public.is_owner());
+drop policy if exists "owner reads compliance results" on public.compliance_results;
+create policy "owner reads compliance results" on public.compliance_results for select to authenticated using (public.is_owner());
+drop policy if exists "owner reads compliance files" on public.compliance_files;
+create policy "owner reads compliance files" on public.compliance_files for select to authenticated using (public.is_owner());
+drop policy if exists "owner adds compliance files" on public.compliance_files;
+create policy "owner adds compliance files" on public.compliance_files for insert to authenticated with check (public.is_owner());
+drop policy if exists "owner deletes compliance files" on public.compliance_files;
+create policy "owner deletes compliance files" on public.compliance_files for delete to authenticated using (public.is_owner());
+
+revoke all on function public.save_compliance_doc(uuid, jsonb, jsonb) from public, anon;
+
+-- Storage for the reports: private, owner only, opened through signed links.
+do $$
+begin
+  if to_regclass('storage.buckets') is null then return; end if;
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('compliance-files', 'compliance-files', false, 15728640, array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'])
+  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+  drop policy if exists "owner reads compliance files" on storage.objects;
+  create policy "owner reads compliance files" on storage.objects
+    for select to authenticated using (bucket_id = 'compliance-files' and public.is_owner());
+  drop policy if exists "owner adds compliance files" on storage.objects;
+  create policy "owner adds compliance files" on storage.objects
+    for insert to authenticated with check (bucket_id = 'compliance-files' and public.is_owner());
+  drop policy if exists "owner removes compliance files" on storage.objects;
+  create policy "owner removes compliance files" on storage.objects
+    for delete to authenticated using (bucket_id = 'compliance-files' and public.is_owner());
+end $$;
+
 -- ── Product photos and patient files ───────────────────────────────────────
 -- A public Storage bucket: anyone with a photo's link can see it (they show in
 -- the app and on nothing private), but only an owner can add, replace or remove

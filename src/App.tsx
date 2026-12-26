@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { configured, supabase } from './supabase';
-import { loadAll } from './data';
+import { complianceAlertCount, loadAll } from './data';
 import { friendlyError } from './format';
 import Login, { SetPassword } from './pages/Login';
 import Stock from './pages/Stock';
@@ -14,6 +14,7 @@ import Profit from './pages/Profit';
 import Formulas from './pages/Formulas';
 import Batches from './pages/Batches';
 import Label from './pages/Label';
+import Compliance from './pages/Compliance';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
 import Patients from './pages/Patients';
@@ -94,6 +95,12 @@ export default function App() {
   const isOwner = profile?.role === 'owner';
   // Health records: the owner, and staff the owner has allowed under Team.
   const canSeePatients = isOwner || !!profile?.can_see_patients;
+  // Lab tests and certificates expired, expiring or waiting: shown on the tab.
+  const [complianceDue, setComplianceDue] = useState(0);
+  useEffect(() => {
+    if (!isOwner) return;
+    complianceAlertCount().then(setComplianceDue).catch(() => setComplianceDue(0));
+  }, [isOwner, pathname]);
   // Staff always work in their own store; the owner picks one, or all.
   const known = (id: string) => !data || data.locations.some((l) => l.id === id);
   const effectiveStore = isOwner ? (known(storeId) ? storeId : '') : profile?.location_id ?? '';
@@ -168,7 +175,7 @@ export default function App() {
     ['batches', 'Batches'],
     ['activity', 'Activity'],
     ...(canSeePatients ? [['patients', 'Patients']] as [string, string][] : []),
-    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['formulas', 'Formulas'], ['team', 'Team']] as [string, string][] : []),
+    ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['formulas', 'Formulas'], ['compliance', complianceDue ? `Lab & certs (${complianceDue})` : 'Lab & certs'], ['team', 'Team']] as [string, string][] : []),
   ];
   const section = pathname.split('/')[1] || 'stock';
   const active = section === 'product' ? 'stock' : section === 'receipt' ? 'sell' : section;
@@ -209,6 +216,7 @@ export default function App() {
             <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
             <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />
             <Route path="/formulas/:id?/:mode?" element={ownerOnly(<Formulas {...ctx} />)} />
+            <Route path="/compliance/:id?" element={ownerOnly(<Compliance {...ctx} />)} />
             <Route path="/batches/:id?/:mode?" element={<Batches {...ctx} />} />
             <Route path="/patients" element={clinicOnly(<Patients {...ctx} />)} />
             <Route path="/patients/:id" element={clinicOnly(<Patient {...ctx} />)} />

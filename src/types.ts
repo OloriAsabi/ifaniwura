@@ -498,3 +498,38 @@ export interface ProductLabel {
   colour: string;
   size: string;
 }
+
+// ── Lab tests and certificates (owner only) ──
+export type ComplianceKind = 'test' | 'certificate';
+export type ComplianceResult = 'pending' | 'pass' | 'fail' | 'na';
+export interface ComplianceHead {
+  kind: ComplianceKind;
+  doc_type: string;
+  title: string;
+  product_id: string | null;
+  formulation_id: string | null;
+  batch_id: string | null;
+  issuer: string;
+  reference_no: string;
+  sent_on: string | null;
+  issued_on: string | null;
+  expires_on: string | null;
+  result: ComplianceResult;
+  cost: number | null;
+  notes: string;
+}
+export interface ComplianceDoc extends ComplianceHead {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  products?: { name: string } | null;
+  formulations?: { code: string; version: number; title: string } | null;
+  batch_records?: { batch_no: string } | null;
+  compliance_files?: { id: string }[];
+}
+export interface ComplianceLine { parameter: string; specification: string; result: string; passed: boolean | null }
+export interface ComplianceFile { id: string; doc_id: string; path: string; name: string; mime_type: string; size_bytes: number | null; created_at: string }
+export interface FullComplianceDoc extends ComplianceDoc {
+  compliance_results: (ComplianceLine & { position: number })[];
+  compliance_files: ComplianceFile[];
+}
