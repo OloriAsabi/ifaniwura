@@ -406,3 +406,29 @@ ol.method li { margin-bottom: 10px; }
 .guide ul { margin: 0; padding-left: 18px; }
 .guide li + li { margin-top: 4px; }
 .guide p { margin: 6px 0; }
+/* Batch records */
+.step-row.done { background: color-mix(in srgb, var(--leaf) 8%, var(--panel)); }
+.save-bar { position: sticky; bottom: 0; z-index: 3; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); padding: 10px 0; margin: 0; border-top: 1px solid var(--line); }
+button.danger-fill { background: var(--alarm); border-color: var(--alarm); }
+.doc-sub { font-size: 11px; color: #555; margin-top: 2px; }
+.doc-notes { height: 60px; }
+.doc-table td { min-height: 26px; height: 28px; }
+/* Product labels */
+.label-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.label-preview { position: sticky; top: 12px; }
+.label-preview img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 1px 2px rgb(0 0 0 / .12), 0 6px 22px rgb(0 0 0 / .12); background: #fff; }
+@media (max-width: 860px) { .label-layout { grid-template-columns: 1fr; } .label-preview { position: static; } }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chip { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 13.5px; font-weight: 600; min-height: 0; }
+.chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.colour-pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 42px; }
+.colour-pick button { width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; box-shadow: 0 0 0 1px var(--line); }
+.colour-pick button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--ink); }
+.colour-pick input[type=color] { width: 34px; height: 30px; padding: 0; border: 0; background: none; }
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+  .label-sheet { display: flex; flex-wrap: wrap; gap: 2mm; }
+  .label-sheet img { width: var(--lw); height: var(--lh); page-break-inside: avoid; break-inside: avoid; outline: .2mm dashed #bbb; }
+}

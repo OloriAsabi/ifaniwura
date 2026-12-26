@@ -419,12 +419,105 @@ await ok('owner sees the request and its payment', async () => {
   eq((await as(U.owner, `select 1 from request_payments`)).rows.length, 1);
 });
 
+console.log('Batch records');
+let B1;
+await ok('owner issues a batch record from a formula', async () => {
+  B1 = (await one(U.owner, `select issue_batch_record($1, 'hair-2601', $2, 20, '2026-12-26', '2028-12-25') id`, [F1, loc.Lagos])).id;
+  const b = await one(U.owner, `select batch_no, status, formula_label, formula_status from batch_records where id = $1`, [B1]);
+  eq(b.batch_no, 'HAIR-2601'); eq(b.status, 'open'); eq(b.formula_label, 'FRM-HAIR v1'); eq(b.formula_status, 'approved');
+  const lines = (await as(U.owner, `select name, theoretical from batch_record_lines where batch_id = $1 order by position`, [B1])).rows;
+  eq(lines.length, 4); eq(Number(lines.find((l) => l.name === 'Coconut oil').theoretical), 12);
+  eq(Number((await one(U.owner, `select count(*) n from batch_record_steps where batch_id = $1`, [B1])).n), 1);
+  eq(Number((await one(U.owner, `select count(*) n from batch_record_checks where batch_id = $1`, [B1])).n), 3);
+});
+await refused('the same batch number twice', () => as(U.owner, `select issue_batch_record($1, 'HAIR-2601', $2, 20)`, [F1, loc.Lagos]), /already used/);
+await refused('staff issue a batch record', () => as(U.lagos, `select issue_batch_record($1, 'X-1', $2, 20)`, [F1, loc.Lagos]), /Only the owner/);
+await refused('an expiry date before manufacture', () => as(U.owner, `select issue_batch_record($1, 'X-2', $2, 20, '2026-12-26', '2026-01-01')`, [F1, loc.Lagos]), /after the manufacture date/);
+await ok('UK staff cannot see a Lagos batch record', async () => {
+  for (const tb of ['batch_records', 'batch_record_lines', 'batch_record_steps', 'batch_record_checks', 'batch_record_signoffs', 'product_labels'])
+    eq((await as(U.uk, `select 1 from ${tb}`)).rows.length, 0);
+});
+await refused('UK staff fill in a Lagos batch', () => as(U.uk, `select save_batch_progress($1, '{}', '[]', '[]', null)`, [B1]), /own store/);
+await refused('staff write a batch line directly', () => as(U.lagos, `update batch_record_lines set actual = 1 where batch_id = $1`, [B1]).then((r) => (r.affectedRows ? r : Promise.reject(new Error('no rows: row-level security')))), /row-level|permission denied/);
+await refused('completing with weights and steps blank', () => as(U.lagos, `select complete_batch($1)`, [B1]), /actual weight of every ingredient \(4/);
+const fillBatch = async (id, who = U.lagos) => {
+  const lines = (await as(who, `select id from batch_record_lines where batch_id = $1`, [id])).rows.map((l) => ({ id: l.id, actual: 1.5, lot_no: 'LOT-9', weighed_by: 'Ade', checked_by: 'Bisi' }));
+  const steps = (await as(who, `select id from batch_record_steps where batch_id = $1`, [id])).rows.map((s) => ({ id: s.id, done: true, done_by: 'Ade', actual_note: '41°C' }));
+  await as(who, `select save_batch_progress($1, $2::jsonb, $3::jsonb, $4::jsonb, null)`, [id, JSON.stringify({ units_made: '200', units_rejected: '3', samples_retained: '2', expiry_on: '2028-12-25' }), JSON.stringify(lines), JSON.stringify(steps)]);
+};
+await ok('Lagos staff fill in the batch and complete it', async () => {
+  await fillBatch(B1);
+  eq((await one(U.lagos, `select done_at is not null d from batch_record_steps where batch_id = $1`, [B1])).d, true);
+  await as(U.lagos, `select complete_batch($1)`, [B1]);
+  eq((await one(U.lagos, `select status from batch_records where id = $1`, [B1])).status, 'completed');
+});
+await ok('a completed batch keeps its weights but takes check results', async () => {
+  await as(U.lagos, `select save_batch_progress($1, $2::jsonb, $3::jsonb, '[]', $4::jsonb)`, [B1, JSON.stringify({ units_made: '1' }), JSON.stringify([]),
+    JSON.stringify([{ test: 'Appearance', specification: 'Clear oil', result: 'Clear golden oil', passed: true, tested_by: 'QC' }, { test: 'Fill volume', specification: '100 ml', result: '', passed: '' }])]);
+  eq(Number((await one(U.lagos, `select units_made from batch_records where id = $1`, [B1])).units_made), 200);
+  eq(Number((await one(U.lagos, `select count(*) n from batch_record_checks where batch_id = $1`, [B1])).n), 2);
+});
+await refused('releasing before it is signed', () => as(U.owner, `select release_batch($1, 'MD')`, [B1]), /signed as manufactured and as checked/);
+await ok('Lagos staff sign as manufactured and checked', async () => {
+  await as(U.lagos, `select sign_batch($1, 'manufactured', 'Ade', 'Production')`, [B1]);
+  await as(U.lagos, `select sign_batch($1, 'checked', 'Bisi', 'Supervisor')`, [B1]);
+});
+await refused('staff release a batch', () => as(U.lagos, `select release_batch($1, 'Ade')`, [B1]), /Only the owner/);
+await refused('releasing with a check result blank', () => as(U.owner, `select release_batch($1, 'MD')`, [B1]), /every check \(1 still blank/);
+await ok('owner releases once every check passes', async () => {
+  await as(U.lagos, `select save_batch_progress($1, '{}', '[]', '[]', $2::jsonb)`, [B1, JSON.stringify([{ test: 'Appearance', result: 'Clear', passed: true }, { test: 'Fill volume', result: '100 ml', passed: true }])]);
+  await as(U.owner, `select release_batch($1, 'MD', 'Managing Director')`, [B1]);
+  eq((await one(U.owner, `select status from batch_records where id = $1`, [B1])).status, 'released');
+});
+await refused('changing a released batch', () => as(U.lagos, `select save_batch_progress($1, '{}', '[]', '[]', '[]')`, [B1]), /released/);
+await refused('adding stock for a formula with no product', () => as(U.lagos, `select record_batch_stock($1)`, [B1]), /Link the formula to a product/);
+await ok('a released batch of a linked product goes into stock once', async () => {
+  const prod = (await one(U.owner, `insert into products (sku, name, unit) values ('BMR-P', 'Batch oil 100ml', 'bottle') returning id`)).id;
+  const fid = (await one(U.owner, `select save_formulation(null, $1::jsonb, $2::jsonb, $3::jsonb) id`, [JSON.stringify({ ...HEAD, code: 'frm-bmr', product_id: prod }), JSON.stringify([{ name: 'Oil', percent: 100 }]), JSON.stringify(STEPS)])).id;
+  const b = (await one(U.owner, `select issue_batch_record($1, 'BMR-1', $2, 10) id`, [fid, loc.Lagos])).id;
+  await fillBatch(b);
+  await as(U.lagos, `select complete_batch($1)`, [b]);
+  await as(U.lagos, `select save_batch_progress($1, '{}', '[]', '[]', $2::jsonb)`, [b, JSON.stringify([{ test: 'Appearance', result: 'OK', passed: true }])]);
+  await as(U.lagos, `select sign_batch($1, 'manufactured', 'Ade')`, [b]);
+  await as(U.lagos, `select sign_batch($1, 'checked', 'Bisi')`, [b]);
+  await as(U.owner, `select release_batch($1, 'MD')`, [b]);
+  await as(U.lagos, `select record_batch_stock($1)`, [b]);
+  eq(Number((await one(U.owner, `select sum(quantity) q from stock_movements where product_id = $1 and kind = 'produce'`, [prod])).q), 195);
+  eq((await one(U.owner, `select note from production_runs where product_id = $1`, [prod])).note, 'Batch BMR-1');
+  await refused('adding the same batch to stock twice', () => as(U.lagos, `select record_batch_stock($1)`, [b]), /already in stock/);
+});
+await ok('owner rejects a failed batch and deletes one issued by mistake', async () => {
+  const r = (await one(U.owner, `select issue_batch_record($1, 'REJ-1', $2, 5) id`, [F1, loc.Lagos])).id;
+  await refused('rejecting without a reason', () => as(U.owner, `select reject_batch($1, '')`, [r]), /reason/);
+  await as(U.owner, `select reject_batch($1, 'Contaminated')`, [r]);
+  eq((await one(U.owner, `select status from batch_records where id = $1`, [r])).status, 'rejected');
+  const d = (await one(U.owner, `select issue_batch_record($1, 'DEL-1', $2, 5) id`, [F1, loc.Lagos])).id;
+  await refused('staff delete a batch record', () => as(U.lagos, `select delete_batch_record($1)`, [d]), /Only the owner/);
+  await as(U.owner, `select delete_batch_record($1)`, [d]);
+  eq((await as(U.owner, `select 1 from batch_records where id = $1`, [d])).rows.length, 0);
+});
+
+console.log('Product labels');
+await ok('owner saves a label for a product', async () => {
+  await as(U.owner, `insert into product_labels (product_id, directions, nafdac_no, art) values ($1, 'Take 2 spoons daily', 'A7-1234', 'honey')`, [P]);
+  eq((await one(U.owner, `select art from product_labels where product_id = $1`, [P])).art, 'honey');
+});
+await ok('staff can read labels to print them', async () => {
+  eq((await as(U.lagos, `select directions from product_labels where product_id = $1`, [P])).rows.length, 1);
+});
+await refused('staff change a label', () => as(U.lagos, `update product_labels set directions = 'x' where product_id = $1 returning 1`, [P]).then((r) => (r.rows.length ? r : Promise.reject(new Error('row-level security')))), /row-level/);
+await refused('staff add a label', async () => {
+  const p2 = (await one(U.owner, `insert into products (sku, name, unit) values ('LBL-2', 'Label test', 'pc') returning id`)).id;
+  await as(U.lagos, `insert into product_labels (product_id) values ($1)`, [p2]);
+}, /row-level/);
+await refused('a label colour that is not a colour', () => as(U.owner, `update product_labels set colour = 'red' where product_id = $1`, [P]), /check constraint/);
+
 console.log('Strangers');
 await ok('an unassigned new account reads its own profile only', async () => {
   const r = await as(U.stranger, `select id from profiles`); eq(r.rows.length, 1);
 });
 await ok('an unassigned new account reads no products, stock or stores', async () => {
-  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_files', 'patient_access_log', 'special_requests', 'request_payments', 'formulations', 'formulation_ingredients', 'formulation_steps', 'formulation_signoffs'])
+  for (const t of ['products', 'stock_levels', 'stock_movements', 'transfers', 'locations', 'product_materials', 'production_runs', 'exchange_rates', 'expenses', 'receipts', 'patients', 'patient_visits', 'patient_treatments', 'patient_feedback', 'patient_files', 'patient_access_log', 'special_requests', 'request_payments', 'formulations', 'formulation_ingredients', 'formulation_steps', 'formulation_signoffs', 'batch_records', 'batch_record_lines', 'batch_record_steps', 'batch_record_checks', 'batch_record_signoffs'])
     eq((await as(U.stranger, `select 1 from ${t}`)).rows.length, 0);
 });
 await refused('an unassigned new account records a sale', () => sell(U.stranger, 'UK', [[P, 1]]), /own store/);

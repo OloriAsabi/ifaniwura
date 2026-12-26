@@ -12,6 +12,8 @@ import Products from './pages/Products';
 import Team from './pages/Team';
 import Profit from './pages/Profit';
 import Formulas from './pages/Formulas';
+import Batches from './pages/Batches';
+import Label from './pages/Label';
 import Sell from './pages/Sell';
 import Receipt from './pages/Receipt';
 import Patients from './pages/Patients';
@@ -163,6 +165,7 @@ export default function App() {
     ['sell', 'Sell'],
     ['transfers', toReceive ? `Transfers (${toReceive})` : 'Transfers'],
     ['requests', 'Requests'],
+    ['batches', 'Batches'],
     ['activity', 'Activity'],
     ...(canSeePatients ? [['patients', 'Patients']] as [string, string][] : []),
     ...(isOwner ? [['profit', 'Profit'], ['products', 'Products'], ['formulas', 'Formulas'], ['team', 'Team']] as [string, string][] : []),
@@ -196,6 +199,7 @@ export default function App() {
           <Routes>
             <Route path="/stock" element={<Stock {...ctx} />} />
             <Route path="/product/:id" element={<Product {...ctx} />} />
+            <Route path="/product/:id/label" element={<Label {...ctx} />} />
             <Route path="/sell/:productId?" element={<Sell {...ctx} />} />
             <Route path="/receipt/:id" element={<Receipt />} />
             <Route path="/transfers" element={<Transfers {...ctx} />} />
@@ -205,6 +209,7 @@ export default function App() {
             <Route path="/products/:id?" element={ownerOnly(<Products {...ctx} />)} />
             <Route path="/team" element={ownerOnly(<Team {...ctx} />)} />
             <Route path="/formulas/:id?/:mode?" element={ownerOnly(<Formulas {...ctx} />)} />
+            <Route path="/batches/:id?/:mode?" element={<Batches {...ctx} />} />
             <Route path="/patients" element={clinicOnly(<Patients {...ctx} />)} />
             <Route path="/patients/:id" element={clinicOnly(<Patient {...ctx} />)} />
             <Route path="*" element={<Navigate to="/stock" replace />} />

@@ -1515,6 +1515,407 @@ drop policy if exists "owner reads formula signatures" on public.formulation_sig
 create policy "owner reads formula signatures" on public.formulation_signoffs
   for select to authenticated using (public.is_owner());
 
+-- ── Batch manufacturing records ────────────────────────────────────────────
+-- The record of making one batch: issued by the owner from a formula (its
+-- ingredients and method are copied, so later formula changes never alter an
+-- issued record), then filled in at the store while the batch is made:
+-- actual weights and lot numbers, each step ticked, checks, yield. Signed as
+-- manufactured and checked, then released (or rejected) by the owner. A
+-- released record is locked; its good units can then go into stock.
+-- Written only through the functions below; store members read their store's.
+create table if not exists public.batch_records (
+  id               uuid primary key default gen_random_uuid(),
+  batch_no         text not null unique check (length(trim(batch_no)) > 0),
+  formulation_id   uuid references public.formulations (id) on delete set null,
+  formula_label    text not null default '',
+  formula_status   text not null default '',
+  title            text not null,
+  dosage_form      text not null default '',
+  product_id       uuid references public.products (id) on delete set null,
+  location_id      uuid not null references public.locations (id),
+  batch_size       numeric(14, 3) not null check (batch_size > 0),
+  batch_unit       text not null default 'kg',
+  manufactured_on  date not null default current_date,
+  expiry_on        date,
+  packaging        text not null default '',
+  storage          text not null default '',
+  units_made       numeric(14, 3),
+  units_rejected   numeric(14, 3) not null default 0 check (units_rejected >= 0),
+  samples_retained numeric(14, 3) not null default 0 check (samples_retained >= 0),
+  notes            text not null default '',
+  status           text not null default 'open' check (status in ('open', 'completed', 'released', 'rejected')),
+  reject_reason    text not null default '',
+  production_id    uuid references public.production_runs (id),
+  created_by       uuid references public.profiles (id) default auth.uid(),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+create index if not exists batch_records_made_idx on public.batch_records (manufactured_on desc);
+
+create table if not exists public.batch_record_lines (
+  id          uuid primary key default gen_random_uuid(),
+  batch_id    uuid not null references public.batch_records (id) on delete cascade,
+  position    int not null default 0,
+  name        text not null,
+  role        text not null default '',
+  percent     numeric(9, 4) not null,
+  theoretical numeric(14, 4) not null,
+  unit        text not null default 'kg',
+  actual      numeric(14, 4) check (actual >= 0),
+  lot_no      text not null default '',
+  weighed_by  text not null default '',
+  checked_by  text not null default ''
+);
+create index if not exists batch_record_lines_idx on public.batch_record_lines (batch_id, position);
+
+create table if not exists public.batch_record_steps (
+  id          uuid primary key default gen_random_uuid(),
+  batch_id    uuid not null references public.batch_records (id) on delete cascade,
+  position    int not null default 0,
+  instruction text not null,
+  equipment   text not null default '',
+  temperature text not null default '',
+  duration    text not null default '',
+  check_point text not null default '',
+  done        boolean not null default false,
+  actual_note text not null default '',
+  done_by     text not null default '',
+  done_at     timestamptz
+);
+create index if not exists batch_record_steps_idx on public.batch_record_steps (batch_id, position);
+
+create table if not exists public.batch_record_checks (
+  id            uuid primary key default gen_random_uuid(),
+  batch_id      uuid not null references public.batch_records (id) on delete cascade,
+  position      int not null default 0,
+  test          text not null check (length(trim(test)) > 0),
+  specification text not null default '',
+  result        text not null default '',
+  passed        boolean,
+  tested_by     text not null default ''
+);
+create index if not exists batch_record_checks_idx on public.batch_record_checks (batch_id, position);
+
+create table if not exists public.batch_record_signoffs (
+  id          uuid primary key default gen_random_uuid(),
+  batch_id    uuid not null references public.batch_records (id) on delete cascade,
+  role        text not null check (role in ('manufactured', 'checked', 'released')),
+  name        text not null check (length(trim(name)) > 0),
+  designation text not null default '',
+  signed_on   date not null default current_date,
+  recorded_by uuid references public.profiles (id) default auth.uid(),
+  recorded_at timestamptz not null default now(),
+  unique (batch_id, role)
+);
+
+drop trigger if exists batch_records_touch on public.batch_records;
+create trigger batch_records_touch before update on public.batch_records
+  for each row execute function public.touch_updated_at();
+
+-- Lock and check a record for a change by someone at its store.
+create or replace function public.batch_for_change(p_id uuid, p_statuses text[])
+returns public.batch_records language plpgsql security definer set search_path = public as $$
+declare b public.batch_records;
+begin
+  select * into b from public.batch_records where id = p_id for update;
+  if not found then raise exception 'Batch record not found' using errcode = 'P0002'; end if;
+  if not public.can_work_at(b.location_id) then
+    raise exception 'You can only fill in batch records for your own store' using errcode = '42501';
+  end if;
+  if not (b.status = any (p_statuses)) then
+    raise exception 'Batch % is %, so it cannot be changed here', b.batch_no, b.status using errcode = '22023';
+  end if;
+  return b;
+end $$;
+
+-- Issue a record from a formula (owner only). Each ingredient's amount for the
+-- batch is its % of the batch size.
+create or replace function public.issue_batch_record(
+  p_formula uuid, p_batch_no text, p_location uuid, p_size numeric,
+  p_manufactured date default current_date, p_expiry date default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  f   public.formulations;
+  b_id uuid;
+  water boolean;
+begin
+  if not public.is_owner() then
+    raise exception 'Only the owner can issue a batch record' using errcode = '42501';
+  end if;
+  select * into f from public.formulations where id = p_formula;
+  if not found then raise exception 'Formula not found' using errcode = 'P0002'; end if;
+  if p_size is null or p_size <= 0 then raise exception 'Enter the batch size' using errcode = '22023'; end if;
+  if trim(coalesce(p_batch_no, '')) = '' then raise exception 'Enter a batch number' using errcode = '22023'; end if;
+  if exists (select 1 from public.batch_records where upper(batch_no) = upper(trim(p_batch_no))) then
+    raise exception 'Batch number % is already used', upper(trim(p_batch_no)) using errcode = '23505';
+  end if;
+  if not exists (select 1 from public.formulation_ingredients where formulation_id = f.id) then
+    raise exception 'This formula has no ingredients yet' using errcode = '22023';
+  end if;
+  if p_expiry is not null and p_expiry <= coalesce(p_manufactured, current_date) then
+    raise exception 'The expiry date must be after the manufacture date' using errcode = '22023';
+  end if;
+
+  insert into public.batch_records (batch_no, formulation_id, formula_label, formula_status, title, dosage_form, product_id,
+                                    location_id, batch_size, batch_unit, manufactured_on, expiry_on, packaging, storage)
+  values (upper(trim(p_batch_no)), f.id, f.code || ' v' || f.version, f.status, f.title, f.dosage_form, f.product_id,
+          p_location, p_size, f.batch_unit, coalesce(p_manufactured, current_date), p_expiry, f.packaging, f.storage)
+  returning id into b_id;
+
+  insert into public.batch_record_lines (batch_id, position, name, role, percent, theoretical, unit)
+  select b_id, i.position, i.name, i.role, i.percent, round(i.percent / 100 * p_size, 4), f.batch_unit
+    from public.formulation_ingredients i where i.formulation_id = f.id;
+  insert into public.batch_record_steps (batch_id, position, instruction, equipment, temperature, duration, check_point)
+  select b_id, s.position, s.instruction, s.equipment, s.temperature, s.duration, s.check_point
+    from public.formulation_steps s where s.formulation_id = f.id;
+
+  -- Standard checks to start from; the store can change them.
+  water := exists (select 1 from public.formulation_ingredients where formulation_id = f.id and name ~* 'water');
+  insert into public.batch_record_checks (batch_id, position, test, specification)
+  select b_id, n, t, sp from (values
+    (1, 'Appearance', coalesce(nullif(f.description, ''), 'As described in the formula')),
+    (2, 'Odour', 'Characteristic'),
+    (3, 'Fill volume / weight', 'As labelled')) v(n, t, sp);
+  if water then
+    insert into public.batch_record_checks (batch_id, position, test, specification) values (4, 'pH', 'Within the set range');
+  end if;
+  return b_id;
+end $$;
+
+-- Save what was entered while making the batch.
+-- p_head:  {manufactured_on, expiry_on, units_made, units_rejected, samples_retained, notes}
+-- p_lines: [{id, actual, lot_no, weighed_by, checked_by}]
+-- p_steps: [{id, done, actual_note, done_by}]
+-- p_checks: [{test, specification, result, passed, tested_by}] (replaces all)
+create or replace function public.save_batch_progress(p_id uuid, p_head jsonb, p_lines jsonb, p_steps jsonb, p_checks jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+declare b public.batch_records;
+begin
+  -- Open: everything. Completed (waiting for release): only the checks and notes,
+  -- since lab results often come after the batch is made.
+  b := public.batch_for_change(p_id, array['open', 'completed']);
+  update public.batch_records set notes = coalesce(p_head ->> 'notes', notes) where id = p_id;
+  if b.status = 'open' then
+  update public.batch_records set
+    manufactured_on  = coalesce(nullif(p_head ->> 'manufactured_on', '')::date, manufactured_on),
+    expiry_on        = nullif(p_head ->> 'expiry_on', '')::date,
+    units_made       = nullif(p_head ->> 'units_made', '')::numeric,
+    units_rejected   = coalesce(nullif(p_head ->> 'units_rejected', '')::numeric, 0),
+    samples_retained = coalesce(nullif(p_head ->> 'samples_retained', '')::numeric, 0)
+  where id = p_id;
+  if (select expiry_on from public.batch_records where id = p_id) <= (select manufactured_on from public.batch_records where id = p_id) then
+    raise exception 'The expiry date must be after the manufacture date' using errcode = '22023';
+  end if;
+
+  update public.batch_record_lines l set
+    actual = nullif(x ->> 'actual', '')::numeric,
+    lot_no = coalesce(x ->> 'lot_no', ''), weighed_by = coalesce(x ->> 'weighed_by', ''), checked_by = coalesce(x ->> 'checked_by', '')
+  from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) x
+  where l.batch_id = p_id and l.id = (x ->> 'id')::uuid;
+
+  update public.batch_record_steps s set
+    done = coalesce((x ->> 'done')::boolean, false),
+    actual_note = coalesce(x ->> 'actual_note', ''), done_by = coalesce(x ->> 'done_by', ''),
+    done_at = case when coalesce((x ->> 'done')::boolean, false) then coalesce(s.done_at, now()) end
+  from jsonb_array_elements(coalesce(p_steps, '[]'::jsonb)) x
+  where s.batch_id = p_id and s.id = (x ->> 'id')::uuid;
+  end if;
+
+  if p_checks is not null then
+    delete from public.batch_record_checks where batch_id = p_id;
+    insert into public.batch_record_checks (batch_id, position, test, specification, result, passed, tested_by)
+    select p_id, ord, trim(x ->> 'test'), coalesce(x ->> 'specification', ''), coalesce(x ->> 'result', ''),
+           nullif(x ->> 'passed', '')::boolean, coalesce(x ->> 'tested_by', '')
+      from jsonb_array_elements(p_checks) with ordinality as c(x, ord)
+     where trim(coalesce(x ->> 'test', '')) <> '';
+  end if;
+end $$;
+
+-- Mark the batch made: every weight entered, every step done, units counted.
+create or replace function public.complete_batch(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare b public.batch_records; n int;
+begin
+  b := public.batch_for_change(p_id, array['open']);
+  select count(*) into n from public.batch_record_lines where batch_id = p_id and actual is null;
+  if n > 0 then raise exception 'Enter the actual weight of every ingredient (% still blank)', n using errcode = '22023'; end if;
+  select count(*) into n from public.batch_record_steps where batch_id = p_id and not done;
+  if n > 0 then raise exception 'Tick every step as done (% still open)', n using errcode = '22023'; end if;
+  if coalesce(b.units_made, 0) <= 0 then raise exception 'Enter how many units were made' using errcode = '22023'; end if;
+  if b.units_rejected + b.samples_retained > b.units_made then
+    raise exception 'Rejected and sample units are more than the units made' using errcode = '22023';
+  end if;
+  update public.batch_records set status = 'completed' where id = p_id;
+end $$;
+
+-- The owner sends a completed batch back to be corrected (before release).
+create or replace function public.reopen_batch(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then raise exception 'Only the owner can reopen a batch record' using errcode = '42501'; end if;
+  perform public.batch_for_change(p_id, array['completed']);
+  update public.batch_records set status = 'open' where id = p_id;
+end $$;
+
+-- Record a production signature (manufactured by / checked by).
+create or replace function public.sign_batch(p_id uuid, p_role text, p_name text, p_designation text default '', p_date date default current_date)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_role not in ('manufactured', 'checked') then
+    raise exception 'Release the batch with Release, not as a signature' using errcode = '22023';
+  end if;
+  perform public.batch_for_change(p_id, array['open', 'completed']);
+  if trim(coalesce(p_name, '')) = '' then raise exception 'Enter the name of the person signing' using errcode = '22023'; end if;
+  if exists (select 1 from public.batch_record_signoffs where batch_id = p_id and role = p_role) then
+    raise exception 'This batch is already signed as %', p_role using errcode = '23505';
+  end if;
+  insert into public.batch_record_signoffs (batch_id, role, name, designation, signed_on)
+  values (p_id, p_role, trim(p_name), trim(coalesce(p_designation, '')), coalesce(p_date, current_date));
+end $$;
+
+create or replace function public.unsign_batch(p_id uuid, p_role text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform public.batch_for_change(p_id, array['open', 'completed']);
+  delete from public.batch_record_signoffs where batch_id = p_id and role = p_role and role <> 'released';
+end $$;
+
+-- Release (owner only): completed, signed as manufactured and checked, every
+-- check has a result and none failed. Locks the record.
+create or replace function public.release_batch(p_id uuid, p_name text, p_designation text default '', p_date date default current_date)
+returns void language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.is_owner() then raise exception 'Only the owner can release a batch' using errcode = '42501'; end if;
+  perform public.batch_for_change(p_id, array['completed']);
+  if (select count(*) from public.batch_record_signoffs where batch_id = p_id and role in ('manufactured', 'checked')) < 2 then
+    raise exception 'The batch must be signed as manufactured and as checked before release' using errcode = '22023';
+  end if;
+  select count(*) into n from public.batch_record_checks where batch_id = p_id and (passed is null or trim(result) = '');
+  if n > 0 then raise exception 'Enter a result and pass/fail for every check (% still blank)', n using errcode = '22023'; end if;
+  if exists (select 1 from public.batch_record_checks where batch_id = p_id and passed = false) then
+    raise exception 'A check failed, so this batch cannot be released. Reject it instead.' using errcode = '22023';
+  end if;
+  if trim(coalesce(p_name, '')) = '' then raise exception 'Enter the name of the person releasing' using errcode = '22023'; end if;
+  insert into public.batch_record_signoffs (batch_id, role, name, designation, signed_on)
+  values (p_id, 'released', trim(p_name), trim(coalesce(p_designation, '')), coalesce(p_date, current_date));
+  update public.batch_records set status = 'released' where id = p_id;
+end $$;
+
+create or replace function public.reject_batch(p_id uuid, p_reason text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then raise exception 'Only the owner can reject a batch' using errcode = '42501'; end if;
+  perform public.batch_for_change(p_id, array['open', 'completed']);
+  if trim(coalesce(p_reason, '')) = '' then raise exception 'Give a reason for rejecting the batch' using errcode = '22023'; end if;
+  update public.batch_records set status = 'rejected', reject_reason = trim(p_reason) where id = p_id;
+end $$;
+
+-- Put a released batch's good units (made − rejected − samples) into stock,
+-- as a batch made of the linked product (its recipe's materials are used).
+create or replace function public.record_batch_stock(p_id uuid, p_labour numeric default 0, p_other numeric default 0)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare b public.batch_records; good numeric; run uuid;
+begin
+  b := public.batch_for_change(p_id, array['released']);
+  if b.product_id is null then
+    raise exception 'Link the formula to a product first, so the stock knows what was made' using errcode = '22023';
+  end if;
+  if b.production_id is not null then raise exception 'Batch % is already in stock', b.batch_no using errcode = '22023'; end if;
+  good := b.units_made - b.units_rejected - b.samples_retained;
+  if good <= 0 then raise exception 'No good units to add to stock' using errcode = '22023'; end if;
+  run := public.record_production(b.product_id, b.location_id, good, p_labour, p_other, 'Batch ' || b.batch_no);
+  update public.batch_records set production_id = run where id = p_id;
+  return run;
+end $$;
+
+-- Delete a record issued by mistake (owner only, before anything is signed).
+create or replace function public.delete_batch_record(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare b public.batch_records;
+begin
+  if not public.is_owner() then raise exception 'Only the owner can delete a batch record' using errcode = '42501'; end if;
+  b := public.batch_for_change(p_id, array['open']);
+  if exists (select 1 from public.batch_record_signoffs where batch_id = p_id) then
+    raise exception 'This batch record has signatures, so it is kept. Reject it instead.' using errcode = '22023';
+  end if;
+  delete from public.batch_records where id = p_id;
+end $$;
+
+alter table public.batch_records         enable row level security;
+alter table public.batch_record_lines    enable row level security;
+alter table public.batch_record_steps    enable row level security;
+alter table public.batch_record_checks   enable row level security;
+alter table public.batch_record_signoffs enable row level security;
+
+drop policy if exists "store reads batch records" on public.batch_records;
+create policy "store reads batch records" on public.batch_records
+  for select to authenticated using (public.can_work_at(location_id));
+drop policy if exists "store reads batch lines" on public.batch_record_lines;
+create policy "store reads batch lines" on public.batch_record_lines
+  for select to authenticated using (exists (select 1 from public.batch_records b where b.id = batch_id and public.can_work_at(b.location_id)));
+drop policy if exists "store reads batch steps" on public.batch_record_steps;
+create policy "store reads batch steps" on public.batch_record_steps
+  for select to authenticated using (exists (select 1 from public.batch_records b where b.id = batch_id and public.can_work_at(b.location_id)));
+drop policy if exists "store reads batch checks" on public.batch_record_checks;
+create policy "store reads batch checks" on public.batch_record_checks
+  for select to authenticated using (exists (select 1 from public.batch_records b where b.id = batch_id and public.can_work_at(b.location_id)));
+drop policy if exists "store reads batch signoffs" on public.batch_record_signoffs;
+create policy "store reads batch signoffs" on public.batch_record_signoffs
+  for select to authenticated using (exists (select 1 from public.batch_records b where b.id = batch_id and public.can_work_at(b.location_id)));
+
+revoke all on function public.batch_for_change(uuid, text[]) from public, anon, authenticated;
+revoke all on function public.issue_batch_record(uuid, text, uuid, numeric, date, date) from public, anon;
+revoke all on function public.save_batch_progress(uuid, jsonb, jsonb, jsonb, jsonb) from public, anon;
+revoke all on function public.complete_batch(uuid) from public, anon;
+revoke all on function public.reopen_batch(uuid) from public, anon;
+revoke all on function public.sign_batch(uuid, text, text, text, date) from public, anon;
+revoke all on function public.unsign_batch(uuid, text) from public, anon;
+revoke all on function public.release_batch(uuid, text, text, date) from public, anon;
+revoke all on function public.reject_batch(uuid, text) from public, anon;
+revoke all on function public.record_batch_stock(uuid, numeric, numeric) from public, anon;
+revoke all on function public.delete_batch_record(uuid) from public, anon;
+
+-- ── Product labels (stickers) ──────────────────────────────────────────────
+-- What goes on each product's sticker beyond what the app already knows (name,
+-- ingredients from its formula, storage, batch no. and dates from a batch
+-- record). Everyone on the team can print labels; only the owner edits them.
+create table if not exists public.product_labels (
+  product_id   uuid primary key references public.products (id) on delete cascade,
+  display_name text not null default '',
+  tagline      text not null default '',
+  net_content  text not null default '',
+  directions   text not null default '',
+  warnings     text not null default '',
+  storage      text not null default '',
+  nafdac_no    text not null default '',
+  address      text not null default '',
+  ingredients  text not null default '',
+  art          text not null default 'leaf' check (art in ('leaf', 'root', 'honey', 'drop', 'flower', 'photo', 'none')),
+  image_url    text,
+  colour       text not null default '#12512b' check (colour ~ '^#[0-9a-fA-F]{6}$'),
+  size         text not null default '90x50' check (size ~ '^[0-9]{2,3}x[0-9]{2,3}$'),
+  updated_at   timestamptz not null default now()
+);
+
+drop trigger if exists product_labels_touch on public.product_labels;
+create trigger product_labels_touch before update on public.product_labels
+  for each row execute function public.touch_updated_at();
+
+alter table public.product_labels enable row level security;
+drop policy if exists "team reads labels" on public.product_labels;
+create policy "team reads labels" on public.product_labels
+  for select to authenticated using (public.is_member());
+drop policy if exists "owner adds labels" on public.product_labels;
+create policy "owner adds labels" on public.product_labels
+  for insert to authenticated with check (public.is_owner());
+drop policy if exists "owner changes labels" on public.product_labels;
+create policy "owner changes labels" on public.product_labels
+  for update to authenticated using (public.is_owner()) with check (public.is_owner());
+drop policy if exists "owner removes labels" on public.product_labels;
+create policy "owner removes labels" on public.product_labels
+  for delete to authenticated using (public.is_owner());
+
 -- ── Product photos and patient files ───────────────────────────────────────
 -- A public Storage bucket: anyone with a photo's link can see it (they show in
 -- the app and on nothing private), but only an owner can add, replace or remove
@@ -1561,3 +1962,5 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on all functions in schema public to authenticated;
+-- Internal helper: only other functions call it.
+revoke all on function public.batch_for_change(uuid, text[]) from public, anon, authenticated;

@@ -4,6 +4,7 @@ import type {
   ProductionRun, ProfitLine, Profile, RecipeLine, Transfer,
   FeedbackFields, Patient, PatientFile, RequestFields, RequestPayment, SpecialRequest, PatientFeedback, PatientFields, PatientLogEntry, PatientTreatment, PatientVisit, TreatmentFields, VisitFields,
   FormulaHead, FormulaIngredient, FormulaStep, Formulation, FullFormulation, SignRole,
+  BatchCheck, BatchRecord, FullBatch, ProductLabel,
 } from './types';
 
 // Every query either returns its rows or throws the database's error.
@@ -335,3 +336,57 @@ export const newFormulationVersion = async (id: string) =>
   unwrap<string>(await supabase.rpc('new_formulation_version', { p_id: id }));
 export const deleteFormulation = async (id: string) =>
   unwrap<null>(await supabase.rpc('delete_formulation', { p_id: id }));
+
+// ── Batch manufacturing records ──
+export const loadBatches = async () => unwrap<BatchRecord[]>(await supabase
+  .from('batch_records').select('*, products(name, sku, unit), locations(name)')
+  .order('manufactured_on', { ascending: false }).order('created_at', { ascending: false }));
+
+export async function loadBatch(id: string): Promise<FullBatch> {
+  const b = unwrap<FullBatch>(await supabase.from('batch_records')
+    .select('*, products(name, sku, unit), locations(name), batch_record_lines(*), batch_record_steps(*), batch_record_checks(*), batch_record_signoffs(role, name, designation, signed_on)')
+    .eq('id', id).single());
+  const byPos = <T extends { position: number }>(a: T[]) => [...a].sort((x, y) => x.position - y.position);
+  return { ...b, batch_record_lines: byPos(b.batch_record_lines), batch_record_steps: byPos(b.batch_record_steps),
+    batch_record_checks: byPos(b.batch_record_checks as (BatchCheck & { position: number })[]) };
+}
+
+export const issueBatch = async (a: { formula: string; batchNo: string; location: string; size: number; made: string; expiry: string }) =>
+  unwrap<string>(await supabase.rpc('issue_batch_record', { p_formula: a.formula, p_batch_no: a.batchNo, p_location: a.location, p_size: a.size, p_manufactured: a.made, p_expiry: a.expiry || null }));
+
+export const saveBatchProgress = async (id: string, head: Record<string, unknown>, lines: unknown[], steps: unknown[], checks: BatchCheck[]) =>
+  unwrap<null>(await supabase.rpc('save_batch_progress', { p_id: id, p_head: head, p_lines: lines, p_steps: steps, p_checks: checks }));
+
+export const completeBatch = async (id: string) => unwrap<null>(await supabase.rpc('complete_batch', { p_id: id }));
+export const reopenBatch = async (id: string) => unwrap<null>(await supabase.rpc('reopen_batch', { p_id: id }));
+export const signBatch = async (id: string, role: string, name: string, designation: string, date: string) =>
+  unwrap<null>(await supabase.rpc('sign_batch', { p_id: id, p_role: role, p_name: name, p_designation: designation, p_date: date }));
+export const unsignBatch = async (id: string, role: string) => unwrap<null>(await supabase.rpc('unsign_batch', { p_id: id, p_role: role }));
+export const releaseBatch = async (id: string, name: string, designation: string, date: string) =>
+  unwrap<null>(await supabase.rpc('release_batch', { p_id: id, p_name: name, p_designation: designation, p_date: date }));
+export const rejectBatch = async (id: string, reason: string) => unwrap<null>(await supabase.rpc('reject_batch', { p_id: id, p_reason: reason }));
+export const recordBatchStock = async (id: string, labour: number, other: number) =>
+  unwrap<string>(await supabase.rpc('record_batch_stock', { p_id: id, p_labour: labour, p_other: other }));
+export const deleteBatch = async (id: string) => unwrap<null>(await supabase.rpc('delete_batch_record', { p_id: id }));
+
+// ── Product labels ──
+export const loadLabel = async (productId: string) => unwrap<ProductLabel | null>(await supabase
+  .from('product_labels').select('*').eq('product_id', productId).maybeSingle());
+
+export const saveLabel = async (l: ProductLabel) => {
+  const { product_id, display_name, tagline, net_content, directions, warnings, storage, nafdac_no, address, ingredients, art, image_url, colour, size } = l;
+  unwrap(await supabase.from('product_labels').upsert({ product_id, display_name, tagline, net_content, directions, warnings, storage, nafdac_no, address, ingredients, art, image_url, colour, size }));
+};
+
+// What the formula and batch records already know about a product, for its label.
+export async function loadLabelSources(productId: string) {
+  const formulas = unwrap<{ id: string; version: number; status: string; purpose: string; storage: string; shelf_life: string; formulation_ingredients: { name: string; scientific_name: string; percent: number }[] }[]>(
+    await supabase.from('formulations').select('id, version, status, purpose, storage, shelf_life, formulation_ingredients(name, scientific_name, percent)')
+      .eq('product_id', productId).order('version', { ascending: false }));
+  const batches = unwrap<{ id: string; batch_no: string; manufactured_on: string; expiry_on: string | null; status: string }[]>(
+    await supabase.from('batch_records').select('id, batch_no, manufactured_on, expiry_on, status')
+      .eq('product_id', productId).neq('status', 'rejected').order('manufactured_on', { ascending: false }).limit(30));
+  // Prefer the newest approved formula, else the newest of any status.
+  const formula = formulas.find((f) => f.status === 'approved') ?? formulas[0] ?? null;
+  return { formula, batches };
+}

@@ -92,6 +92,7 @@ export default function Product({ stock, locations, storeId, transfers, refresh,
           ))}
           {locations.length > 1 && <button className="ghost" onClick={() => setForm('transfer')}>Send to another store</button>}
           {isOwner && <button className="ghost" onClick={() => navigate(`/products/${product.id}`)}>Edit product</button>}
+          {!isMaterial && <button className="ghost" onClick={() => navigate(`/product/${product.id}/label`)}>Label / sticker</button>}
         </div>
       )}
 

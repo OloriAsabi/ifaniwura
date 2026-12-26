@@ -23,6 +23,15 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   version. Page: `src/pages/Formulas.tsx` (list, editor, view, print sheet).
   `src/dosageForms.ts`: per-dosage-form guide (parts, packaging, storage,
   standard steps) from the HMB 204 handout, shown in the editor.
+- Batch records (BMR): `batch_records` + lines/steps/checks/signoffs, issued
+  from a formula (snapshot copy) by the owner, filled in by the store via
+  `save_batch_progress`, completed, signed, released (owner) → locked; a
+  released batch goes into stock via `record_batch_stock`. Page:
+  `src/pages/Batches.tsx` (list, issue, fill-in, print blank or completed).
+- Labels (stickers): `product_labels` (one per product; owner writes, team
+  reads). `src/labelImage.ts` draws the sticker on a canvas at 300 dpi;
+  `src/pages/Label.tsx` (`/product/:id/label?batch=`) edits, previews, prints
+  an A4 sheet or saves a PNG. Ingredients come from the product's formula.
 
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).

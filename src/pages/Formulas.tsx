@@ -322,6 +322,7 @@ function FormulaView({ id, notify }: PageProps & { id: string }) {
         <div className="actions">
           {f.status === 'draft' && <button onClick={() => navigate(`/formulas/${f.id}/edit`)}>Edit</button>}
           <button className="ghost" onClick={() => navigate(`/formulas/${f.id}/print`)}>Print formula sheet</button>
+          <button className="ghost" onClick={() => navigate(`/batches/new?formula=${f.id}`)}>Issue batch record</button>
           {f.status !== 'draft' && <button className="ghost" disabled={busy} onClick={newVersion}>Make a new version</button>}
           {f.status === 'draft' && <button className="ghost danger" disabled={busy} onClick={remove}>Delete draft</button>}
         </div>

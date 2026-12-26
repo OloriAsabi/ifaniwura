@@ -431,3 +431,70 @@ export interface FullFormulation extends Formulation {
   formulation_steps: (FormulaStep & { position: number })[];
   formulation_signoffs: FormulaSignoff[];
 }
+
+// ── Batch manufacturing records ──
+export type BatchStatus = 'open' | 'completed' | 'released' | 'rejected';
+export type BatchSignRole = 'manufactured' | 'checked' | 'released';
+
+export interface BatchRecord {
+  id: string;
+  batch_no: string;
+  formulation_id: string | null;
+  formula_label: string;
+  formula_status: string;
+  title: string;
+  dosage_form: string;
+  product_id: string | null;
+  location_id: string;
+  batch_size: number;
+  batch_unit: string;
+  manufactured_on: string;
+  expiry_on: string | null;
+  packaging: string;
+  storage: string;
+  units_made: number | null;
+  units_rejected: number;
+  samples_retained: number;
+  notes: string;
+  status: BatchStatus;
+  reject_reason: string;
+  production_id: string | null;
+  created_at: string;
+  updated_at: string;
+  products?: { name: string; sku: string; unit: string } | null;
+  locations?: { name: string } | null;
+}
+export interface BatchLine {
+  id: string; position: number; name: string; role: string; percent: number; theoretical: number; unit: string;
+  actual: number | null; lot_no: string; weighed_by: string; checked_by: string;
+}
+export interface BatchStep {
+  id: string; position: number; instruction: string; equipment: string; temperature: string; duration: string; check_point: string;
+  done: boolean; actual_note: string; done_by: string; done_at: string | null;
+}
+export interface BatchCheck { id?: string; test: string; specification: string; result: string; passed: boolean | null; tested_by: string }
+export interface BatchSignoff { role: BatchSignRole; name: string; designation: string; signed_on: string }
+export interface FullBatch extends BatchRecord {
+  batch_record_lines: BatchLine[];
+  batch_record_steps: BatchStep[];
+  batch_record_checks: BatchCheck[];
+  batch_record_signoffs: BatchSignoff[];
+}
+
+// ── Product labels (stickers) ──
+export interface ProductLabel {
+  product_id: string;
+  display_name: string;
+  tagline: string;
+  net_content: string;
+  directions: string;
+  warnings: string;
+  storage: string;
+  nafdac_no: string;
+  address: string;
+  ingredients: string;
+  art: 'leaf' | 'root' | 'honey' | 'drop' | 'flower' | 'photo' | 'none';
+  image_url: string | null;
+  colour: string;
+  size: string;
+}
