@@ -11,6 +11,7 @@ type Img = ImageBitmap | HTMLImageElement;
 
 export interface LabelData {
   company: string;
+  rc: string;      // company registration, e.g. 'RC 7189517'
   name: string;
   tagline: string;
   net: string;
@@ -117,7 +118,7 @@ export async function drawLabel(d: LabelData): Promise<HTMLCanvasElement> {
       ['MFD: ', d.made || '________'],
       ['EXP: ', d.expiry || '________'],
     ];
-    return { lines, size, bar, code: d.barcode, nafdac: d.nafdac || '__________', made: [`Manufactured by ${d.company}`, d.address].filter(Boolean).join(', ') };
+    return { lines, size, bar, code: d.barcode, nafdac: d.nafdac || '__________', made: [`Manufactured by ${d.company}`, d.rc, d.address].filter(Boolean).join(', ') };
   };
 
   // Try sizes from large to small until everything fits.

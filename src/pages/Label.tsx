@@ -11,6 +11,7 @@ import type { PageProps, ProductLabel } from '../types';
 import logo from '../logo.png';
 
 const COMPANY = 'Ifaniwura Limited';
+const RC = 'RC 7189517'; // CAC registration number, printed with the manufacturer's name
 const ARTS: [LabelArt, string][] = [
   ['leaf', 'Leaves'], ['root', 'Roots'], ['honey', 'Honeycomb'], ['drop', 'Oil drop'], ['flower', 'Flower'], ['photo', 'My photo'], ['none', 'Logo only'],
 ];
@@ -84,7 +85,7 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
   useEffect(() => { loadImage(photoUrl).then(setPhoto); }, [photoUrl]);
 
   const build = () => drawLabel({
-    company: COMPANY, name: label!.display_name || product!.name, tagline: label!.tagline, net: label!.net_content,
+    company: COMPANY, rc: RC, name: label!.display_name || product!.name, tagline: label!.tagline, net: label!.net_content,
     ingredients: label!.ingredients, directions: label!.directions, warnings: label!.warnings, storage: label!.storage,
     nafdac: label!.nafdac_no, address: label!.address, batchNo, made: ddmmyyyy(made), expiry: ddmmyyyy(expiry), barcode: showBar && skuOk ? sku : '',
     art: label!.art, photo, logo: logoImg, colour: label!.colour, wMm, hMm,
@@ -147,7 +148,7 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
       l.warnings && `CAUTION: ${l.warnings}`, l.storage && `STORAGE: ${l.storage}`, '',
       `Batch No: ${batchNo || '________'}   MFD: ${ddmmyyyy(made) || '________'}   EXP: ${ddmmyyyy(expiry) || '________'}`,
       `NAFDAC Reg. No: ${l.nafdac_no || '________'}`, sku && `Barcode / SKU: ${sku}`,
-      `Manufactured by ${COMPANY}${l.address ? `, ${l.address}` : ''}`,
+      `Manufactured by ${COMPANY}, ${RC}${l.address ? `, ${l.address}` : ''}`,
     ].filter((x): x is string => typeof x === 'string').join('\n').replace(/\n{3,}/g, '\n\n');
   };
   const copyText = async () => {
