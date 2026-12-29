@@ -205,7 +205,7 @@ function DocEditor({ stock, notify, initial }: PageProps & { initial?: FullCompl
           </select>
         </label>
         {other && <label>Name it<input value={head.doc_type} onChange={(e) => set('doc_type', e.target.value)} required autoFocus /></label>}
-        <label className={other ? 'span2' : ''}>Short description (optional)<input value={head.title} onChange={(e) => set('title', e.target.value)} placeholder={isTest ? 'e.g. Finished product, 3-month accelerated' : 'e.g. Ifaniwura Limited, RC 1234567'} /></label>
+        <label className={other ? 'span2' : ''}>Short description (optional)<input value={head.title} onChange={(e) => set('title', e.target.value)} placeholder={isTest ? 'e.g. Finished product, 3-month accelerated' : 'e.g. Your Company Ltd, RC 1234567'} /></label>
         <label>Product (optional)
           <select value={head.product_id ?? ''} onChange={(e) => { set('product_id', e.target.value || null); set('batch_id', null); }}>
             <option value="">{isTest ? 'Not for one product' : 'Whole company'}</option>

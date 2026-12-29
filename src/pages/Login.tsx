@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../supabase';
 import { friendlyError } from '../format';
-import logo from '../logo.png';
+import { BRAND } from '../brand';
+const logo = BRAND.logo;
 
 export default function Login() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState(BRAND.demoEmail);
+  const [password, setPassword] = useState(BRAND.demoPassword);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ text: '', bad: false });
 
@@ -28,9 +29,10 @@ export default function Login() {
   return (
     <div className="login">
       <form className="card narrow" onSubmit={signIn}>
-        <img className="login-logo" src={logo} alt="Ifaniwura Limited" width="110" height="123" />
+        <img className="login-logo" src={logo} alt={BRAND.company} width="110" height="123" />
         <h1>Inventory</h1>
         <p className="muted">Sign in to record and check stock.</p>
+        {BRAND.demo && <p className="privacy">This is a demo with made-up sample data. The sign-in details are filled in: just tap Sign in. Changes may be reset at any time.</p>}
         <label>Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         {msg.text && <p className={msg.bad ? 'error' : 'ok'}>{msg.text}</p>}
@@ -63,7 +65,7 @@ export function SetPassword({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       <form className="card narrow" onSubmit={save}>
-        <img className="login-logo" src={logo} alt="Ifaniwura Limited" width="110" height="123" />
+        <img className="login-logo" src={logo} alt={BRAND.company} width="110" height="123" />
         <h1>Set your password</h1>
         <label>Your name (shown on what you record)<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
         <label>New password<input type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>

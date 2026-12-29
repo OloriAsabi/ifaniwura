@@ -104,6 +104,17 @@ Every sale gets a receipt numbered per store (LAG-00001, ABU-00001, UK-00001…)
 - **Back up your data:** Supabase backs up paid projects daily. On the free plan, download the stock CSV and the Activity CSV regularly.
 - **Free plan limits:** Supabase pauses a free project after about a week with no activity, and the app stops working until you restore it from the Supabase dashboard. Daily use by the stores keeps it active. For a business, the $25/month Pro plan avoids pausing and adds daily backups.
 
+## Another business, or the Ewé demo
+
+The company name, logo, RC number, clinic name and Google Form links are
+settings (`src/brand.ts`), set per Netlify site. Ifaniwura's are the defaults.
+Each business gets its own Supabase project and Netlify site.
+
+- Demo: see `.env.demo.example`, then run `supabase/demo-seed.sql` in the demo
+  project (made-up data). `supabase/demo-reset.sql` + `demo-seed.sql` put it
+  back to the start. Never run these in a real business's project.
+- Full steps: `BRIEF_INVENTORY_SECTION.md` in the Ewé repo.
+
 ## Development
 
 ```bash

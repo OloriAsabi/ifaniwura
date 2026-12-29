@@ -4,6 +4,7 @@ import { addRequestPayment, deleteRequest, deleteRequestPayment, loadRequest, lo
 import { PAYMENTS, dateTime, friendlyError, money, num, paymentLabel, symbol } from '../format';
 import { waNumber } from '../clinic';
 import type { Currency, PageProps, PaymentMethod, RequestFields, RequestKind, RequestPayment, RequestStatus, SpecialRequest } from '../types';
+import { BRAND } from '../brand';
 
 export const KIND_LABEL: Record<RequestKind, string> = { order: 'Custom order', service: 'Spiritual service' };
 const STATUS: Record<RequestStatus, string> = { requested: 'Requested', in_progress: 'In progress', ready: 'Ready', done: 'Done', cancelled: 'Cancelled' };
@@ -216,9 +217,9 @@ function RequestPage(props: PageProps & { id: string }) {
   const first = r.client_name.trim().split(/\s+/)[0];
   const owing = balance > 0.005 ? ` The balance to pay is ${money(balance, r.currency)}.` : '';
   const message = r.kind === 'order'
-    ? (r.status === 'ready' ? `Hello ${first}, your order from Ifaniwura (${r.title}) is ready for collection.${owing} Thank you.`
-      : `Hello ${first}, this is Ifaniwura about your order (${r.title}), ref ${refNo(r.ref)}.${owing}`)
-    : `Hello ${first}, this is Ifaniwura confirming your ${r.title}${r.due_at ? ` on ${when(r.due_at)}` : ''}.${owing} Thank you.`;
+    ? (r.status === 'ready' ? `Hello ${first}, your order from ${BRAND.short} (${r.title}) is ready for collection.${owing} Thank you.`
+      : `Hello ${first}, this is ${BRAND.short} about your order (${r.title}), ref ${refNo(r.ref)}.${owing}`)
+    : `Hello ${first}, this is ${BRAND.short} confirming your ${r.title}${r.due_at ? ` on ${when(r.due_at)}` : ''}.${owing} Thank you.`;
 
   return (
     <>

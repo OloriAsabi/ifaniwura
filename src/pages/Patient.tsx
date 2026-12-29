@@ -250,6 +250,7 @@ function FeedbackLink({ patient, notify }: { patient: PatientRow; notify: (m: st
     try { await navigator.clipboard.writeText(feedbackLink(patient)); notify('Feedback link copied'); }
     catch { notify('Could not copy the link'); }
   };
+  if (!feedbackLink(patient)) return null;
   return (
     <div className="actions">
       <a className="button" href={whatsappFeedback(patient)} target="_blank" rel="noreferrer noopener">Send feedback form on WhatsApp</a>

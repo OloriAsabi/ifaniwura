@@ -3,10 +3,11 @@ import { Link, useParams } from 'react-router-dom';
 import { loadReceipt } from '../data';
 import { dateTime, friendlyError, money, num, paymentLabel, receiptNo, whatsappLink } from '../format';
 import type { FullReceipt } from '../types';
-import logo from '../logo.png';
+import { BRAND } from '../brand';
+const logo = BRAND.logo;
 import { receiptImage } from '../receiptImage';
 
-const COMPANY = 'Ifaniwura Limited';
+const COMPANY = BRAND.company;
 
 // Plain text of a receipt, for WhatsApp.
 function asText(r: FullReceipt, no: string) {

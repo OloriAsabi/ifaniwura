@@ -37,6 +37,11 @@ Abuja ₦, UK £). Owner + staff; staff are tied to one store.
   `save_compliance_doc`. Page: `src/pages/Compliance.tsx`; the tab shows a
   count of expired / expiring-in-60-days / waiting-for-result items.
 
+- Branding (`src/brand.ts`): company, logo, RC, clinic, form links come from
+  `VITE_*` settings with Ifaniwura defaults; never hard-code them again.
+  `VITE_DEMO=true` is the Ewé demo (banner, pre-filled login);
+  `supabase/demo-seed.sql` / `demo-reset.sql` are for the demo project only.
+
 ## Commands
 - `npm run test:db`: schema + access-rule tests on PGlite (must stay all-pass).
 - `npx tsc`: type check. `npm run build`: production build.

@@ -22,7 +22,8 @@ import Requests from './pages/Requests';
 import Patient from './pages/Patient';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary';
-import mark from './logo-mark.png';
+import { BRAND } from './brand';
+const mark = BRAND.mark;
 import type { AppData, PageProps, Profile, RecipeLine, StockItem } from './types';
 
 // An invite or password-reset email lands here with `type=invite|recovery` in
@@ -186,7 +187,7 @@ export default function App() {
     <>
       <header className="bar no-print">
         <div className="wrap bar-in">
-          <Link className="brand" to="/stock"><img src={mark} alt="" width="40" height="34" />Ifaniwura <span>Inventory</span></Link>
+          <Link className="brand" to="/stock"><img src={mark} alt="" width="40" height="34" />{BRAND.short} <span>Inventory</span></Link>
           {isOwner ? (
             <select className="store-pick" value={effectiveStore} onChange={(e) => setStoreId(e.target.value)} aria-label="Store">
               <option value="">All stores</option>
@@ -200,6 +201,11 @@ export default function App() {
           </nav>
         </div>
       </header>
+      {BRAND.demo && (
+        <div className="demo-bar no-print">
+          Demo with made-up sample data. Want this for your herbal business? <a href={BRAND.contactUrl} target="_blank" rel="noreferrer noopener">Contact us</a>
+        </div>
+      )}
       <main className="wrap">
         {loadError && <p className="error">{loadError} <button className="link" onClick={refresh}>Try again</button></p>}
         <ErrorBoundary resetKey={pathname}>

@@ -441,3 +441,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .status.r-fail { background: var(--alarm-bg); color: var(--alarm); }
 .status.r-pending { background: color-mix(in srgb, #b7791f 16%, transparent); color: #8a5a12; }
 .status.r-na { background: var(--panel-2); color: var(--muted); }
+
+/* Demo copy: a thin notice under the header. */
+.demo-bar { background: #fff6dc; color: #5a4300; border-bottom: 1px solid #ecd48f; text-align: center; padding: 0.45rem 1rem; font-size: 0.9rem; }
+.demo-bar a { font-weight: 700; color: inherit; }

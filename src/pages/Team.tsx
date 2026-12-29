@@ -71,7 +71,7 @@ export default function Team({ profile, locations, notify, refresh }: PageProps)
       )}
 
       <h2>Receipt letterhead</h2>
-      <p className="muted small">Printed under the Ifaniwura logo on each store's receipts.</p>
+      <p className="muted small">Printed under your logo on each store's receipts.</p>
       {locations.map((l) => <LetterheadForm key={l.id} store={l} onSaved={async (msg) => { notify(msg); await refresh(); }} />)}
     </>
   );
@@ -101,7 +101,7 @@ function LetterheadForm({ store, onSaved }: { store: Location; onSaved: (msg: st
       <div className="grid2">
         <label>Address<input value={f.address} onChange={set('address')} placeholder="Shop address" /></label>
         <label>Phone<input type="tel" value={f.phone} onChange={set('phone')} /></label>
-        <label>Email, website or RC number<input value={f.letterhead} onChange={set('letterhead')} placeholder="hello@… · ifaniwura.com · RC 1234567" /></label>
+        <label>Email, website or RC number<input value={f.letterhead} onChange={set('letterhead')} placeholder="hello@… · yourwebsite.com · RC 1234567" /></label>
         <label>Closing line<input value={f.receipt_footer} onChange={set('receipt_footer')} placeholder="Thank you for your purchase." /></label>
       </div>
       {err && <p className="error">{err}</p>}

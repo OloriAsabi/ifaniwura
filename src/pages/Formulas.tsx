@@ -4,9 +4,10 @@ import { deleteFormulation, loadFormulation, loadFormulations, newFormulationVer
 import { dateTime, friendlyError } from '../format';
 import { guideFor, isInjection } from '../dosageForms';
 import type { FormulaCategory, FormulaHead, FormulaIngredient, FormulaStatus, FormulaStep, Formulation, FullFormulation, PageProps, SignRole } from '../types';
-import logo from '../logo.png';
+import { BRAND } from '../brand';
+const logo = BRAND.logo;
 
-const COMPANY = 'Ifaniwura Limited';
+const COMPANY = BRAND.company;
 const CATEGORY: Record<FormulaCategory, string> = { cosmetic: 'Cosmetic', herbal: 'Herbal medicine' };
 const STATUS: Record<FormulaStatus, string> = { draft: 'Draft', signed: 'Signed', approved: 'Approved' };
 const SIGN_ROLES: [SignRole, string, string][] = [
@@ -173,7 +174,7 @@ function FormulaEditor({ stock, initial }: PageProps & { initial?: FullFormulati
 
       <div className="grid2">
         <label>Code<input value={head.code} onChange={set('code')} disabled={!!initial} placeholder="FRM-001" required /></label>
-        <label>Name<input value={head.title} onChange={set('title')} placeholder="e.g. Ifaniwura Herbal Hair Growth Oil" required /></label>
+        <label>Name<input value={head.title} onChange={set('title')} placeholder="e.g. Herbal Hair Growth Oil" required /></label>
         <label>Category
           <select value={head.category} onChange={set('category')}>
             <option value="cosmetic">Cosmetic</option>

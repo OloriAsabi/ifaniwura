@@ -9,9 +9,10 @@ import {
 } from '../data';
 import { dateTime, friendlyError } from '../format';
 import type { BatchCheck, BatchRecord, BatchSignRole, BatchStatus, FullBatch, Formulation, PageProps } from '../types';
-import logo from '../logo.png';
+import { BRAND } from '../brand';
+const logo = BRAND.logo;
 
-const COMPANY = 'Ifaniwura Limited';
+const COMPANY = BRAND.company;
 const STATUS: Record<BatchStatus, string> = { open: 'In production', completed: 'Awaiting release', released: 'Released', rejected: 'Rejected' };
 const STATUS_CLASS: Record<BatchStatus, string> = { open: 's-requested', completed: 's-ready', released: 's-done', rejected: 's-cancelled' };
 const SIGNS: [BatchSignRole, string, string][] = [
