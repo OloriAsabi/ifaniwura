@@ -2,6 +2,9 @@
 // prints sharp and can be saved as a picture for a printer. A coloured panel
 // carries the logo and a plant picture (an uploaded photo or a simple drawing);
 // the rest carries the label text, which shrinks to fit the sticker size.
+// An optional Code 128 barcode (the product's SKU) sits above the footer.
+
+import { barcodeModules, barcodeOk, drawBarcode } from './barcode';
 
 export type LabelArt = 'leaf' | 'root' | 'honey' | 'drop' | 'flower' | 'photo' | 'none';
 type Img = ImageBitmap | HTMLImageElement;
@@ -20,6 +23,7 @@ export interface LabelData {
   batchNo: string;
   made: string;    // already formatted, or '' for a blank to write in
   expiry: string;
+  barcode: string; // '' for none
   art: LabelArt;
   photo: Img | null;
   logo: Img | null;
@@ -103,13 +107,17 @@ export async function drawLabel(d: LabelData): Promise<HTMLCanvasElement> {
   drawPanel(ctx, d, panel, mm);
 
   // Fixed footer: batch line, NAFDAC no., manufacturer.
+  // Barcode: whole-pixel modules (sharp bars), at least 2 px (0.17 mm) wide.
+  const mods = d.barcode && barcodeOk(d.barcode) ? barcodeModules(d.barcode) : 0;
+  const mod = mods ? Math.min(4, Math.floor(text.w / mods)) : 0;
+  const bar = mod >= 2 ? { mod, h: Math.round(Math.min(7 * mm, H * 0.16)), w: mods * mod } : null;
   const foot = (size: number) => {
     const lines: [string, string][] = [
       ['Batch No: ', d.batchNo || '__________'],
       ['MFD: ', d.made || '________'],
       ['EXP: ', d.expiry || '________'],
     ];
-    return { lines, size, nafdac: d.nafdac || '__________', made: [`Manufactured by ${d.company}`, d.address].filter(Boolean).join(', ') };
+    return { lines, size, bar, code: d.barcode, nafdac: d.nafdac || '__________', made: [`Manufactured by ${d.company}`, d.address].filter(Boolean).join(', ') };
   };
 
   // Try sizes from large to small until everything fits.
@@ -133,7 +141,7 @@ export async function drawLabel(d: LabelData): Promise<HTMLCanvasElement> {
 }
 
 function planText(ctx: CanvasRenderingContext2D, d: LabelData, sections: [string, string][], box: { x: number; y: number; w: number; h: number },
-  body: number, foot: { lines: [string, string][]; size: number; nafdac: string; made: string }) {
+  body: number, foot: { lines: [string, string][]; size: number; bar: { mod: number; h: number; w: number } | null; code: string; nafdac: string; made: string }) {
   const nameSize = body * 2.3;
   ctx.font = `800 ${nameSize}px ${FONT}`;
   const nameLines = wrap(ctx, d.name || 'Product name', box.w).slice(0, 2);
@@ -148,7 +156,7 @@ function planText(ctx: CanvasRenderingContext2D, d: LabelData, sections: [string
 
   ctx.font = `400 ${foot.size * 0.86}px ${FONT}`;
   const madeLines = wrap(ctx, foot.made, box.w).slice(0, 2);
-  const footH = foot.size * 1.4 * 2 + madeLines.length * foot.size * 1.15 + body * 0.4;
+  const footH = foot.size * 1.4 * 2 + madeLines.length * foot.size * 1.15 + body * 0.4 + (foot.bar ? foot.bar.h + foot.size * 1.5 : 0);
   head = Math.ceil(head);
   return { fits: head + bodyH + footH <= box.h, body, nameSize, nameLines, tagLines, coSize, head, lineH, blocks, foot, madeLines, footH };
 }
@@ -200,6 +208,17 @@ function renderText(ctx: CanvasRenderingContext2D, d: LabelData, p: ReturnType<t
   richLine(ctx, f.lines, box.x, fy, f.size, d.colour, box.w);
   ctx.fillStyle = '#d9d9d9';
   ctx.fillRect(box.x, fy - f.size * 0.45, box.w, Math.max(1, f.size * 0.06));
+  if (f.bar) {
+    // Bars, then the code in readable text, above the batch line. White behind for the quiet zones.
+    const top = fy - f.size * 0.7 - f.size * 1.1 - f.bar.h;
+    ctx.fillStyle = '#fff'; ctx.fillRect(box.x, top, f.bar.w, f.bar.h + f.size * 1.1);
+    drawBarcode(ctx, f.code, box.x, top, f.bar.mod, f.bar.h);
+    ctx.fillStyle = INK; ctx.font = `400 ${f.size * 0.9}px ${FONT}`; ctx.textAlign = 'center';
+    if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${f.size * 0.08}px`;
+    ctx.fillText(f.code, box.x + f.bar.w / 2, top + f.bar.h + f.size * 0.12);
+    if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
+    ctx.textAlign = 'left';
+  }
 }
 
 function richLine(ctx: CanvasRenderingContext2D, parts: [string, string][], x: number, y: number, size: number, colour: string, width: number) {

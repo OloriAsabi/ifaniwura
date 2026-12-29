@@ -6,6 +6,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { loadLabel, loadLabelSources, removeProductPhoto, saveLabel, uploadProductPhoto } from '../data';
 import { friendlyError } from '../format';
 import { drawLabel, loadImage, type LabelArt } from '../labelImage';
+import { barcodeOk, barcodeSvg } from '../barcode';
 import type { PageProps, ProductLabel } from '../types';
 import logo from '../logo.png';
 
@@ -35,6 +36,7 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
   const [made, setMade] = useState('');
   const [expiry, setExpiry] = useState('');
   const [copies, setCopies] = useState('12');
+  const [showBar, setShowBar] = useState(true);
   const [preview, setPreview] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,9 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
   }, [made]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [wMm, hMm] = (label?.size ?? '90x50').split('x').map(Number);
-  const drawKey = JSON.stringify([label, batchNo, made, expiry, product?.name, product?.image_url]);
+  const sku = (product?.sku ?? '').trim();
+  const skuOk = barcodeOk(sku);
+  const drawKey = JSON.stringify([label, batchNo, made, expiry, product?.name, product?.image_url, showBar, sku]);
 
   // Redraw the preview (lightly debounced while typing).
   const [logoImg, setLogoImg] = useState<Awaited<ReturnType<typeof loadImage>>>(null);
@@ -82,7 +86,7 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
   const build = () => drawLabel({
     company: COMPANY, name: label!.display_name || product!.name, tagline: label!.tagline, net: label!.net_content,
     ingredients: label!.ingredients, directions: label!.directions, warnings: label!.warnings, storage: label!.storage,
-    nafdac: label!.nafdac_no, address: label!.address, batchNo, made: ddmmyyyy(made), expiry: ddmmyyyy(expiry),
+    nafdac: label!.nafdac_no, address: label!.address, batchNo, made: ddmmyyyy(made), expiry: ddmmyyyy(expiry), barcode: showBar && skuOk ? sku : '',
     art: label!.art, photo, logo: logoImg, colour: label!.colour, wMm, hMm,
   });
   useEffect(() => {
@@ -128,6 +132,29 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
     }, 'image/png');
   };
 
+  const download = (blob: Blob, name: string) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  const fileBase = () => (label?.display_name || product!.name).replace(/[^\w-]+/g, '-');
+  // All the label wording as plain text, to paste into Canva, Word or a message to a designer.
+  const labelText = () => {
+    const l = label!;
+    return [
+      COMPANY.toUpperCase(), l.display_name || product!.name, l.tagline || null, l.net_content || null, '',
+      l.ingredients && `INGREDIENTS: ${l.ingredients}`, l.directions && `DIRECTIONS / HOW TO USE: ${l.directions}`,
+      l.warnings && `CAUTION: ${l.warnings}`, l.storage && `STORAGE: ${l.storage}`, '',
+      `Batch No: ${batchNo || '________'}   MFD: ${ddmmyyyy(made) || '________'}   EXP: ${ddmmyyyy(expiry) || '________'}`,
+      `NAFDAC Reg. No: ${l.nafdac_no || '________'}`, sku && `Barcode / SKU: ${sku}`,
+      `Manufactured by ${COMPANY}${l.address ? `, ${l.address}` : ''}`,
+    ].filter((x): x is string => typeof x === 'string').join('\n').replace(/\n{3,}/g, '\n\n');
+  };
+  const copyText = async () => {
+    try { await navigator.clipboard.writeText(labelText()); notify('Label wording copied'); }
+    catch { download(new Blob([labelText()], { type: 'text/plain' }), `${fileBase()}-label-text.txt`); }
+  };
+
   if (!stock) return <p className="muted pad">Loading…</p>;
   if (!product) return <p className="error pad">Product not found. <Link to="/stock">All stock</Link></p>;
   if (!label) return <p className="muted pad">{err || 'Loading label…'}</p>;
@@ -168,6 +195,26 @@ export default function Label({ stock, locations, isOwner, notify }: PageProps) 
               <button className="ghost" onClick={savePicture} disabled={!preview}>Save picture</button>
             </div>
             <p className="muted small">{perSheet} fit on one A4 sheet. Print at 100% scale (turn off “Fit to page”) on A4 sticker paper, or send the picture to your printer.</p>
+
+            <h3>Barcode</h3>
+            {skuOk ? (
+              <>
+                <label className="check"><input type="checkbox" checked={showBar} onChange={(e) => setShowBar(e.target.checked)} /> Show barcode on the sticker</label>
+                <p className="muted small">The barcode holds this product’s SKU, <b>{sku}</b> (Code 128). To change it, change the SKU in Edit product. Scan a test print with a phone before a big print run.</p>
+                <div className="actions">
+                  <button className="ghost" onClick={() => download(new Blob([barcodeSvg(sku)], { type: 'image/svg+xml' }), `${sku.replace(/[^\w-]+/g, '-')}-barcode.svg`)}>Download barcode (SVG)</button>
+                </div>
+              </>
+            ) : (
+              <p className="muted small">{sku ? `The SKU “${sku}” has letters a barcode can’t hold (accents or special symbols).` : 'This product has no SKU.'} Set one in Edit product, for example IFW-ATO-001-100ML, and the barcode appears here.</p>
+            )}
+
+            <h3>Product description</h3>
+            <p className="muted small">All the label wording as plain text, to paste into Canva, Word, your website or a message to a designer or NAFDAC consultant.</p>
+            <div className="actions">
+              <button className="ghost" onClick={copyText}>Copy label wording</button>
+              <button className="ghost" onClick={() => download(new Blob([labelText()], { type: 'text/plain' }), `${fileBase()}-label-text.txt`)}>Download as text</button>
+            </div>
           </section>
 
           <section className="card">
